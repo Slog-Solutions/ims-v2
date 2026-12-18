@@ -3,7 +3,7 @@ import { createSlice } from '@reduxjs/toolkit';
 const uiSlice = createSlice({
   name: 'ui',
   initialState: {
-    sidebarOpen: true,
+    sidebarOpen: false,
     notifications: [],
     unreadNotificationsCount: 0,
   },

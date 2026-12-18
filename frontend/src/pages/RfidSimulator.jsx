@@ -1,3 +1,4 @@
+import usePagination from '../components/common/usePagination.jsx';
 import React, { useState, useEffect } from 'react';
 import { useSelector } from 'react-redux';
 import { motion } from 'framer-motion';
@@ -106,6 +107,7 @@ const RfidSimulator = () => {
 
   const selectedItem = physicalItems.find(i => i._id === selectedItemId);
 
+  const logsPage = usePagination(scanLogs);
   return (
     <motion.div 
       initial={{ opacity: 0, y: 12 }}
@@ -129,8 +131,13 @@ const RfidSimulator = () => {
             </div>
 
             {loading ? (
-              <div className="d-flex justify-content-center py-5 flex-grow-1 align-items-center">
-                <div className="spinner-border text-success" role="status"></div>
+              <div className="d-flex flex-column gap-3 flex-grow-1 py-3" role="status" aria-label="Loading physical items" aria-busy="true">
+                <span className="visually-hidden">Loading physical items...</span>
+                <div className="skeleton skeleton-text" style={{ width: '42%', height: 14 }} />
+                <div className="skeleton" style={{ height: 42, borderRadius: 8 }} />
+                <div className="skeleton skeleton-text" style={{ width: '36%', height: 14 }} />
+                <div className="skeleton" style={{ height: 42, borderRadius: 8 }} />
+                <div className="skeleton" style={{ height: 46, borderRadius: 8, marginTop: 'auto' }} />
               </div>
             ) : physicalItems.length === 0 ? (
               <div className="alert alert-warning p-4 text-center rounded-3">
@@ -214,9 +221,9 @@ const RfidSimulator = () => {
             <div className="d-flex align-items-center justify-content-between border-bottom pb-3 mb-2" style={{ borderColor: 'rgba(92, 123, 87, 0.3)' }}>
               <div className="d-flex align-items-center gap-2">
                 <Terminal className="text-success" size={22} />
-                <h3 className="fw-bold mb-0 text-success font-mono" style={{ fontSize: 'var(--fs-h3)' }}>Live RF Sensor Logs</h3>
+                <h3 className="fw-bold mb-0 font-mono" style={{ fontSize: 'var(--fs-h3)', color: '#8ae8af' }}>Live RF Sensor Logs</h3>
               </div>
-              <span className="badge bg-success text-dark px-2.5 py-1 rounded-pill fw-bold font-mono" style={{ fontSize: '10px' }}>
+              <span className="badge bg-success text-white px-2.5 py-1 rounded-pill fw-bold font-mono" style={{ fontSize: 'var(--fs-xs)' }}>
                 LIVE FEED
               </span>
             </div>
@@ -226,28 +233,28 @@ const RfidSimulator = () => {
               background: '#040604', 
               border: '1px solid rgba(0, 255, 0, 0.18)',
               minHeight: '280px',
-              maxHeight: '400px',
               fontFamily: 'monospace',
-              fontSize: '11px',
+              fontSize: 'var(--fs-xs)',
               color: '#39ff14'
             }}>
               {scanLogs.length === 0 ? (
-                <div className="text-muted opacity-50 py-5 text-center">
+                <div className="py-5 text-center" style={{ color: "#b7d6bf" }}>
                   --- WAITING FOR TELEMETRY SIGNALS ---<br />
                   (Trigger a portal checkpoint scan to log signal activity)
                 </div>
               ) : (
-                scanLogs.map((log, idx) => (
-                  <div key={idx} className="pb-1" style={{ borderBottom: '1px solid rgba(0,255,0,0.08)' }}>
+                logsPage.rows.map((log, idx) => (
+                  <div key={idx} className="data-row data-row-dark pb-1" style={{ borderBottom: '1px solid rgba(0,255,0,0.08)' }}>
                     {log}
                   </div>
                 ))
               )}
             </div>
 
+            {logsPage.controls}
             <div className="text-muted mt-2 d-flex align-items-center gap-2" style={{ fontSize: 'var(--fs-xs)' }}>
               <Info size={14} className="text-success" />
-              <span className="text-success" style={{ opacity: 0.8 }}>Scans will instantly update the map coordinates in Equipment Central via Socket.io.</span>
+              <span style={{ color: "#8ae8af" }}>Scans will instantly update the map coordinates in Equipment Central via Socket.io.</span>
             </div>
           </div>
         </div>

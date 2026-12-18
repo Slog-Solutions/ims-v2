@@ -1,6 +1,7 @@
+import usePagination from '../components/common/usePagination.jsx';
 import React, { useState, useEffect } from 'react';
 import { useSelector } from 'react-redux';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
   Search,
   Layers,
@@ -22,6 +23,8 @@ import {
 import api from '../api/api.js';
 import { useSocket } from '../context/SocketContext.jsx';
 import { useToast } from '../components/layout/Toast.jsx';
+import DeploymentMap from '../components/DeploymentMap.jsx';
+import TableLoadingSkeleton from '../components/common/TableLoadingSkeleton.jsx';
 
 const EquipmentCentral = () => {
   const { user } = useSelector((state) => state.auth);
@@ -49,6 +52,31 @@ const EquipmentCentral = () => {
   const [loadingSets, setLoadingSets] = useState(true);
   const [loadingStats, setLoadingStats] = useState(false);
   const [activeTab, setActiveTab] = useState('holding'); // holding, vintage, maintenance, rfid
+  const reduceMotion = useReducedMotion();
+  const gaugeRef = React.useRef(null);
+
+  function animateGauge() {
+    if (reduceMotion) return;
+    gaugeRef.current?.animate(
+      [{ clipPath: 'inset(0 100% 0 0 round 4px)' }, { clipPath: 'inset(0 0 0 0 round 4px)' }],
+      { duration: 520, easing: 'cubic-bezier(.22, 1, .36, 1)' },
+    );
+  }
+
+  function openTelemetry(event) {
+    setActiveTab('rfid');
+    if (reduceMotion) return;
+    const button = event.currentTarget;
+    button.animate(
+      [{ scale: '1' }, { scale: '0.975', offset: 0.3 }, { scale: '1' }],
+      { duration: 240, easing: 'ease-out' },
+    );
+    button.querySelector('svg')?.animate(
+      [{ scale: '1' }, { scale: '1.24' }, { scale: '1' }],
+      { duration: 380, easing: 'ease-in-out' },
+    );
+    animateGauge();
+  }
 
   // Modals state
   const [showDefectModal, setShowDefectModal] = useState(false);
@@ -217,6 +245,15 @@ const EquipmentCentral = () => {
     s.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
+  const scope = JSON.stringify([selectedSet?._id, selectedEst, activeTab]);
+  const setsPage = usePagination(filteredSets, searchQuery);
+  const holdingStatePage = usePagination(stats?.holdingState, scope);
+  const vintagesPage = usePagination(stats?.vintages, scope);
+  const defectsPage = usePagination(stats?.defects, scope);
+  const serviceRecordsPage = usePagination(stats?.serviceRecords, scope);
+  const repairItemsPage = usePagination(stats?.vintages, scope);
+  const rfidLogsPage = usePagination(stats?.rfidLogs, scope);
+
   // Helper values for custom SVG charts
   const getServiceabilityPercentages = () => {
     if (!stats || stats.vintages.length === 0) return { serv: 100, rep: 0, uns: 0 };
@@ -242,12 +279,12 @@ const EquipmentCentral = () => {
         <div className="d-flex gap-3 flex-wrap align-items-center">
           {isMaster && (
             <div className="d-flex align-items-center gap-2">
-              <span className="text-muted fw-semibold" style={{ fontSize: '13px' }}>Unit View:</span>
+              <span className="text-muted fw-semibold" style={{ fontSize: 'var(--fs-sm)' }}>Unit View:</span>
               <select
                 className="form-select glass-input border-success-subtle rounded-3 py-1.5 px-3"
                 value={selectedEst}
                 onChange={(e) => setSelectedEst(e.target.value)}
-                style={{ width: '180px', fontSize: '13px', background: 'var(--bg-card)', color: 'var(--text-dark)' }}
+                style={{ width: '180px', fontSize: 'var(--fs-sm)', background: 'var(--bg-card)', color: 'var(--text-dark)' }}
               >
                 <option value="">All Units Combined</option>
                 {establishments.map(e => (
@@ -267,29 +304,30 @@ const EquipmentCentral = () => {
                 placeholder="Search Equipment Set..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                style={{ fontSize: '14px' }}
+                style={{ fontSize: 'var(--fs-body)' }}
               />
             </div>
             {searchQuery && (
               <div className="position-absolute w-100 mt-1 glass-panel rounded-3 p-2 shadow-lg" style={{ zIndex: 10, maxHeight: '200px', overflowY: 'auto', background: 'var(--bg-card)', border: '1px solid var(--border-color)' }}>
                 {filteredSets.length === 0 ? (
-                  <div className="text-muted p-2 text-center" style={{ fontSize: '13px' }}>No matches found</div>
+                  <div className="text-muted p-2 text-center" style={{ fontSize: 'var(--fs-sm)' }}>No matches found</div>
                 ) : (
-                  filteredSets.map(s => (
+                  setsPage.rows.map(s => (
                     <button
                       key={s._id}
                       onClick={() => {
                         setSelectedSet(s);
                         setSearchQuery('');
                       }}
-                      className="w-100 text-start btn btn-link text-decoration-none py-1.5 px-2 hover:bg-success-subtle text-dark-theme rounded-2"
-                      style={{ fontSize: '13px' }}
+                      className="data-row w-100 text-start btn btn-link text-decoration-none py-1.5 px-2 text-dark-theme rounded-2"
+                      style={{ fontSize: 'var(--fs-sm)' }}
                     >
                       <Layers size={13} className="me-2 text-success" />
                       {s.name}
                     </button>
                   ))
                 )}
+                {setsPage.controls}
               </div>
             )}
           </div>
@@ -297,9 +335,20 @@ const EquipmentCentral = () => {
       </div>
 
       {loadingSets ? (
-        <div className="d-flex justify-content-center align-items-center py-5">
-          <div className="spinner-border text-success" role="status">
-            <span className="visually-hidden">Loading sets...</span>
+        <div className="row g-4" role="status" aria-label="Loading equipment sets" aria-busy="true">
+          <div className="col-lg-3">
+            <div className="card-farm glass-panel p-4">
+              <div className="skeleton skeleton-circle mx-auto mb-3" style={{ width: 72, height: 72 }} />
+              <div className="skeleton skeleton-text mx-auto" style={{ width: '70%', height: 18 }} />
+              <div className="skeleton skeleton-text mx-auto" style={{ width: '90%', height: 12 }} />
+              <TableLoadingSkeleton columns={1} rows={4} />
+            </div>
+          </div>
+          <div className="col-lg-9">
+            <div className="card-farm glass-panel p-4">
+              <div className="skeleton skeleton-text" style={{ width: '38%', height: 20 }} />
+              <div className="skeleton" style={{ height: 280, borderRadius: 12 }} />
+            </div>
           </div>
         </div>
       ) : !selectedSet ? (
@@ -318,8 +367,8 @@ const EquipmentCentral = () => {
                 <Layers size={36} />
               </div>
               <div className="text-center border-bottom pb-3">
-                <h3 className="fw-bold mb-1" style={{ fontSize: '20px' }}>{selectedSet.name}</h3>
-                <p className="text-muted mb-0" style={{ fontSize: '13px' }}>{selectedSet.description}</p>
+                <h3 className="fw-bold mb-1" style={{ fontSize: 'var(--fs-h2)' }}>{selectedSet.name}</h3>
+                <p className="text-muted mb-0" style={{ fontSize: 'var(--fs-sm)' }}>{selectedSet.description}</p>
               </div>
 
               {/* Set Navigation Tabs */}
@@ -327,7 +376,7 @@ const EquipmentCentral = () => {
                 <button
                   onClick={() => setActiveTab('holding')}
                   className={`btn text-start d-flex align-items-center gap-3 px-3 py-2.5 rounded-3 border-0 transition-all ${activeTab === 'holding' ? 'gradient-bg text-white shadow-sm' : 'text-success hover:bg-success-subtle'}`}
-                  style={{ fontWeight: 600, fontSize: '14px' }}
+                  style={{ fontWeight: 600, fontSize: 'var(--fs-body)' }}
                 >
                   <Map size={18} />
                   Store & Ground Map
@@ -336,7 +385,7 @@ const EquipmentCentral = () => {
                 <button
                   onClick={() => setActiveTab('vintage')}
                   className={`btn text-start d-flex align-items-center gap-3 px-3 py-2.5 rounded-3 border-0 transition-all ${activeTab === 'vintage' ? 'gradient-bg text-white shadow-sm' : 'text-success hover:bg-success-subtle'}`}
-                  style={{ fontWeight: 600, fontSize: '14px' }}
+                  style={{ fontWeight: 600, fontSize: 'var(--fs-body)' }}
                 >
                   <Clock size={18} />
                   Vintage (Procurement)
@@ -345,16 +394,17 @@ const EquipmentCentral = () => {
                 <button
                   onClick={() => setActiveTab('maintenance')}
                   className={`btn text-start d-flex align-items-center gap-3 px-3 py-2.5 rounded-3 border-0 transition-all ${activeTab === 'maintenance' ? 'gradient-bg text-white shadow-sm' : 'text-success hover:bg-success-subtle'}`}
-                  style={{ fontWeight: 600, fontSize: '14px' }}
+                  style={{ fontWeight: 600, fontSize: 'var(--fs-body)' }}
                 >
                   <Wrench size={18} />
                   Serviceability & Repairs
                 </button>
 
                 <button
-                  onClick={() => setActiveTab('rfid')}
+                  onClick={openTelemetry}
+                  aria-pressed={activeTab === 'rfid'}
                   className={`btn text-start d-flex align-items-center gap-3 px-3 py-2.5 rounded-3 border-0 transition-all ${activeTab === 'rfid' ? 'gradient-bg text-white shadow-sm' : 'text-success hover:bg-success-subtle'}`}
-                  style={{ fontWeight: 600, fontSize: '14px' }}
+                  style={{ fontWeight: 600, fontSize: 'var(--fs-body)' }}
                 >
                   <Radio size={18} />
                   RFID Telemetry
@@ -363,22 +413,23 @@ const EquipmentCentral = () => {
 
               {/* Quick statistics sidebar */}
               {stats && (
-                <div className="mt-auto border-top pt-3">
-                  <span className="text-muted fw-bold" style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Serviceability Gauge</span>
-                  <div className="d-flex align-items-center gap-2 mt-2">
-                    <div className="progress flex-grow-1" style={{ height: '8px', background: 'rgba(255,255,255,0.1)' }}>
-                      <div className="progress-bar bg-success" style={{ width: `${serv}%` }}></div>
-                      <div className="progress-bar bg-warning" style={{ width: `${rep}%` }}></div>
-                      <div className="progress-bar bg-danger" style={{ width: `${uns}%` }}></div>
-                    </div>
-                    <span className="fw-bold text-success" style={{ fontSize: '12px' }}>{serv}%</span>
-                  </div>
-                  <div className="d-flex justify-content-between mt-2 text-muted" style={{ fontSize: '11px' }}>
+                <button type="button" onClick={animateGauge} disabled={!!reduceMotion} title={reduceMotion ? undefined : "Replay serviceability gauge animation"}
+                  className="mt-auto border-top border-start-0 border-end-0 border-bottom-0 bg-transparent text-start w-100 p-0 pt-3">
+                  <span className="text-muted fw-bold" style={{ fontSize: 'var(--fs-xs)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Serviceability Gauge</span>
+                  <span className="d-flex align-items-center gap-2 mt-2">
+                    <span ref={gaugeRef} className="progress flex-grow-1" style={{ height: '8px', background: 'rgba(255,255,255,0.1)' }}>
+                      <span className="progress-bar bg-success" style={{ width: `${serv}%` }}></span>
+                      <span className="progress-bar bg-warning" style={{ width: `${rep}%` }}></span>
+                      <span className="progress-bar bg-danger" style={{ width: `${uns}%` }}></span>
+                    </span>
+                    <span className="fw-bold text-success" style={{ fontSize: 'var(--fs-xs)' }}>{serv}%</span>
+                  </span>
+                  <span className="d-flex justify-content-between mt-2 text-muted" style={{ fontSize: 'var(--fs-xs)' }}>
                     <span>{stats.vintages.filter(v => v.serviceability === 'serviceable').length} OK</span>
                     <span>{stats.vintages.filter(v => v.serviceability === 'under_repair').length} Repair</span>
                     <span>{stats.vintages.filter(v => v.serviceability === 'unserviceable').length} Down</span>
-                  </div>
-                </div>
+                  </span>
+                </button>
               )}
             </div>
           </div>
@@ -386,10 +437,11 @@ const EquipmentCentral = () => {
           {/* RIGHT: Operational Metrics details */}
           <div className="col-lg-9">
             {loadingStats ? (
-              <div className="card-farm glass-panel p-5 d-flex justify-content-center align-items-center h-100">
-                <div className="spinner-border text-success" role="status">
-                  <span className="visually-hidden">Syncing metrics...</span>
-                </div>
+              <div className="card-farm glass-panel p-4 h-100" role="status" aria-label="Loading equipment metrics" aria-busy="true">
+                <span className="visually-hidden">Syncing metrics...</span>
+                <div className="skeleton skeleton-text mb-3" style={{ width: '40%', height: 18 }} />
+                <div className="skeleton" style={{ height: 240, borderRadius: 12 }} />
+                <TableLoadingSkeleton columns={4} rows={3} />
               </div>
             ) : !stats ? (
               <div className="card-farm glass-panel p-5 text-center">
@@ -411,7 +463,7 @@ const EquipmentCentral = () => {
                   >
                     {/* Holdings Summary List */}
                     <div className="card-farm glass-panel p-4">
-                      <h3 className="fw-bold mb-3" style={{ fontSize: '18px' }}>Store Holding State</h3>
+                      <h3 className="fw-bold mb-3" style={{ fontSize: 'var(--fs-h2)' }}>Store Holding State</h3>
                       <div className="table-responsive-farm">
                         <table className="table glass-table align-middle mb-0">
                           <thead>
@@ -426,7 +478,7 @@ const EquipmentCentral = () => {
                             </tr>
                           </thead>
                           <tbody>
-                            {stats.holdingState.map((h, i) => (
+                            {holdingStatePage.rows.map((h, i) => (
                               <tr key={i}>
                                 <td><span className="fw-bold text-success">{h.nomenclature}</span></td>
                                 <td className="text-center fw-semibold">{h.required} {h.unitOfIssue}</td>
@@ -442,9 +494,9 @@ const EquipmentCentral = () => {
                                 </td>
                                 <td>
                                   {h.serviceable >= h.required ? (
-                                    <span className="text-success fw-bold" style={{ fontSize: '12px' }}>Operational</span>
+                                    <span className="text-success fw-bold" style={{ fontSize: 'var(--fs-xs)' }}>Operational</span>
                                   ) : (
-                                    <span className="text-warning fw-bold" style={{ fontSize: '12px' }}>Shortage</span>
+                                    <span className="text-warning fw-bold" style={{ fontSize: 'var(--fs-xs)' }}>Shortage</span>
                                   )}
                                 </td>
                               </tr>
@@ -452,121 +504,10 @@ const EquipmentCentral = () => {
                           </tbody>
                         </table>
                       </div>
+                      {holdingStatePage.controls}
                     </div>
 
-                    {/* Interactive Tactical Grid Map */}
-                    <div className="card-farm glass-panel p-4">
-                      <div className="d-flex justify-content-between align-items-center mb-3">
-                        <div>
-                          <h3 className="fw-bold mb-1" style={{ fontSize: '18px' }}>Tactical Deployment Map</h3>
-                          <p className="text-muted mb-0" style={{ fontSize: '12px' }}>Real-time location coordinates of physical set components mapped on the military grid canvas.</p>
-                        </div>
-                        <span className="badge bg-success-subtle text-success py-1.5 px-3 rounded-pill border-success-subtle d-flex align-items-center gap-1.5 fw-bold" style={{ fontSize: '11px' }}>
-                          <Activity size={12} className="animate-pulse" /> Scanner Portals Online
-                        </span>
-                      </div>
-
-                      {/* Map Simulation Container */}
-                      <div className="position-relative overflow-hidden rounded-4" style={{ height: '360px', background: '#080d09', border: '1px solid var(--border-color)' }}>
-                        {/* Radar sweep lines */}
-                        <div className="position-absolute w-100 h-100 pointer-events-none" style={{
-                          background: 'linear-gradient(rgba(0, 255, 0, 0.015) 50%, rgba(0, 0, 0, 0) 50%), linear-gradient(90deg, rgba(0, 255, 0, 0.015) 50%, rgba(0, 0, 0, 0) 50%)',
-                          backgroundSize: '30px 30px',
-                        }}></div>
-
-                        {/* Radar scanner sweep animation */}
-                        <div className="radar-sweep"></div>
-
-                        {/* Interactive Coordinates */}
-                        <svg className="w-100 h-100 position-absolute" style={{ top: 0, left: 0 }}>
-                          {/* Tactical circles */}
-                          <circle cx="50%" cy="50%" r="80" fill="none" stroke="rgba(92,123,87,0.1)" strokeWidth="1" strokeDasharray="5,5" />
-                          <circle cx="50%" cy="50%" r="160" fill="none" stroke="rgba(92,123,87,0.06)" strokeWidth="1" />
-
-                          {/* Map markers */}
-                          {stats.mapPlotData.map((marker, i) => {
-                            // Map coordinate lat 29.83 to 29.90 -> mapping y (from 10% to 90%)
-                            // Map coordinate lng 77.85 to 77.94 -> mapping x (from 10% to 90%)
-                            const minLat = 29.83;
-                            const maxLat = 29.91;
-                            const minLng = 77.85;
-                            const maxLng = 77.95;
-
-                            const x = 10 + ((marker.lng - minLng) / (maxLng - minLng)) * 80;
-                            const y = 90 - ((marker.lat - minLat) / (maxLat - minLat)) * 80; // invert y for canvas
-
-                            // Color codes: serviceable (green), under_repair (yellow), unserviceable (red)
-                            let color = '#198754'; // green
-                            if (marker.serviceability === 'under_repair') color = '#ffc107';
-                            if (marker.serviceability === 'unserviceable') color = '#dc3545';
-
-                            return (
-                              <g key={i}>
-                                <circle
-                                  cx={`${x}%`}
-                                  cy={`${y}%`}
-                                  r="6"
-                                  fill={color}
-                                  className={marker.status === 'task_assigned' ? 'animate-ping opacity-75' : ''}
-                                  style={{ transformOrigin: `${x}% ${y}%` }}
-                                />
-                                <circle
-                                  cx={`${x}%`}
-                                  cy={`${y}%`}
-                                  r="5"
-                                  fill={color}
-                                  cursor="pointer"
-                                >
-                                  <title>
-                                    {marker.nomenclature} ({marker.serialNumber})\nStatus: {marker.status.toUpperCase()}\nLocation: {marker.locationName}\nCoordinates: {marker.lat.toFixed(4)}, {marker.lng.toFixed(4)}
-                                  </title>
-                                </circle>
-                                {/* Text labels for deployed items */}
-                                {marker.status === 'task_assigned' && (
-                                  <text
-                                    x={`${x}%`}
-                                    y={`${y - 3}%`}
-                                    fill="#ecf3ec"
-                                    fontSize="9px"
-                                    fontWeight="bold"
-                                    textAnchor="middle"
-                                  >
-                                    {marker.serialNumber}
-                                  </text>
-                                )}
-                              </g>
-                            );
-                          })}
-                        </svg>
-
-                        {/* Map HUD legends */}
-                        <div className="position-absolute bottom-0 start-0 p-3 m-2 glass-panel rounded-3 d-flex flex-column gap-1.5" style={{ background: 'rgba(19, 26, 20, 0.85)', border: '1px solid rgba(92,123,87,0.2)' }}>
-                          <span className="fw-bold mb-1 text-success" style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Store Legends</span>
-                          <div className="d-flex align-items-center gap-2" style={{ fontSize: '10px' }}>
-                            <span className="d-inline-block rounded-circle" style={{ width: '8px', height: '8px', background: '#198754' }}></span>
-                            <span>Serviceable Depot Store</span>
-                          </div>
-                          <div className="d-flex align-items-center gap-2" style={{ fontSize: '10px' }}>
-                            <span className="d-inline-block rounded-circle animate-pulse" style={{ width: '8px', height: '8px', background: '#198754' }}></span>
-                            <span>Deployed / Task Assigned</span>
-                          </div>
-                          <div className="d-flex align-items-center gap-2" style={{ fontSize: '10px' }}>
-                            <span className="d-inline-block rounded-circle" style={{ width: '8px', height: '8px', background: '#ffc107' }}></span>
-                            <span>Under Repair / Defective</span>
-                          </div>
-                          <div className="d-flex align-items-center gap-2" style={{ fontSize: '10px' }}>
-                            <span className="d-inline-block rounded-circle" style={{ width: '8px', height: '8px', background: '#dc3545' }}></span>
-                            <span>Unserviceable (Down)</span>
-                          </div>
-                        </div>
-
-                        {/* Top corner coordinates info */}
-                        <div className="position-absolute top-0 end-0 p-3 m-2 text-success" style={{ fontSize: '11px', fontFamily: 'monospace' }}>
-                          GRID DEPOT SCALE: 10 KM<br />
-                          CENTER: 29.8660°N, 77.8880°E
-                        </div>
-                      </div>
-                    </div>
+                    <DeploymentMap markers={stats.mapPlotData} />
                   </motion.div>
                 )}
 
@@ -585,7 +526,7 @@ const EquipmentCentral = () => {
                         <div className="card-farm p-3 d-flex align-items-center gap-3">
                           <div className="p-2.5 rounded-3 bg-success-subtle text-success"><TrendingUp size={20} /></div>
                           <div>
-                            <span className="text-muted-farm fw-semibold" style={{ fontSize: '12px' }}>Average Age</span>
+                            <span className="text-muted-farm fw-semibold" style={{ fontSize: 'var(--fs-xs)' }}>Average Age</span>
                             <h4 className="fw-bold mb-0">
                               {stats.vintages.length > 0
                                 ? (stats.vintages.reduce((acc, curr) => acc + curr.age, 0) / stats.vintages.length).toFixed(1)
@@ -599,7 +540,7 @@ const EquipmentCentral = () => {
                         <div className="card-farm p-3 d-flex align-items-center gap-3">
                           <div className="p-2.5 rounded-3 bg-warning-subtle text-warning"><Clock size={20} /></div>
                           <div>
-                            <span className="text-muted-farm fw-semibold" style={{ fontSize: '12px' }}>Oldest Equipment</span>
+                            <span className="text-muted-farm fw-semibold" style={{ fontSize: 'var(--fs-xs)' }}>Oldest Equipment</span>
                             <h4 className="fw-bold mb-0">
                               {stats.vintages.length > 0
                                 ? Math.max(...stats.vintages.map(v => v.age))
@@ -613,7 +554,7 @@ const EquipmentCentral = () => {
                         <div className="card-farm p-3 d-flex align-items-center gap-3">
                           <div className="p-2.5 rounded-3 bg-info-subtle text-info"><Sparkles size={20} /></div>
                           <div>
-                            <span className="text-muted-farm fw-semibold" style={{ fontSize: '12px' }}>Newly Procured (2025+)</span>
+                            <span className="text-muted-farm fw-semibold" style={{ fontSize: 'var(--fs-xs)' }}>Newly Procured (2025+)</span>
                             <h4 className="fw-bold mb-0">
                               {stats.vintages.filter(v => v.procurementYear >= 2025).length} Items
                             </h4>
@@ -624,7 +565,7 @@ const EquipmentCentral = () => {
 
                     {/* Age Brackets visualizer */}
                     <div className="card-farm glass-panel p-4">
-                      <h3 className="fw-bold mb-3" style={{ fontSize: '17px' }}>Equipment Age Brackets (Lifespan Index)</h3>
+                      <h3 className="fw-bold mb-3" style={{ fontSize: 'var(--fs-h3)' }}>Equipment Age Brackets (Lifespan Index)</h3>
                       <div className="row g-3">
                         {(() => {
                           const total = stats.vintages.length || 1;
@@ -643,41 +584,41 @@ const EquipmentCentral = () => {
                               <div className="col-md-3">
                                 <div className="border rounded-4 p-3 text-center" style={{ background: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
                                   <span className="badge bg-success-subtle text-success py-1.5 px-2.5 rounded-pill mb-2">0 - 5 Years (New)</span>
-                                  <h3 className="fw-bold mb-1" style={{ fontSize: '20px' }}>{bracket1} Units</h3>
+                                  <h3 className="fw-bold mb-1" style={{ fontSize: 'var(--fs-stat)' }}>{bracket1} Units</h3>
                                   <div className="progress mx-auto" style={{ height: '6px', width: '80%', background: 'rgba(0,0,0,0.1)' }}>
                                     <div className="progress-bar bg-success" style={{ width: `${pct1}%` }}></div>
                                   </div>
-                                  <span className="text-muted mt-2 d-block" style={{ fontSize: '11px' }}>{pct1}% of total sets</span>
+                                  <span className="text-muted mt-2 d-block" style={{ fontSize: 'var(--fs-xs)' }}>{pct1}% of total sets</span>
                                 </div>
                               </div>
                               <div className="col-md-3">
                                 <div className="border rounded-4 p-3 text-center" style={{ background: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
                                   <span className="badge bg-info-subtle text-info py-1.5 px-2.5 rounded-pill mb-2">6 - 10 Years (Mid-Life)</span>
-                                  <h3 className="fw-bold mb-1" style={{ fontSize: '20px' }}>{bracket2} Units</h3>
+                                  <h3 className="fw-bold mb-1" style={{ fontSize: 'var(--fs-stat)' }}>{bracket2} Units</h3>
                                   <div className="progress mx-auto" style={{ height: '6px', width: '80%', background: 'rgba(0,0,0,0.1)' }}>
                                     <div className="progress-bar bg-info" style={{ width: `${pct2}%` }}></div>
                                   </div>
-                                  <span className="text-muted mt-2 d-block" style={{ fontSize: '11px' }}>{pct2}% of total sets</span>
+                                  <span className="text-muted mt-2 d-block" style={{ fontSize: 'var(--fs-xs)' }}>{pct2}% of total sets</span>
                                 </div>
                               </div>
                               <div className="col-md-3">
                                 <div className="border rounded-4 p-3 text-center" style={{ background: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
                                   <span className="badge bg-warning-subtle text-warning py-1.5 px-2.5 rounded-pill mb-2">11 - 15 Years (Obsolete Alert)</span>
-                                  <h3 className="fw-bold mb-1 text-warning" style={{ fontSize: '20px' }}>{bracket3} Units</h3>
+                                  <h3 className="fw-bold mb-1 text-warning" style={{ fontSize: 'var(--fs-stat)' }}>{bracket3} Units</h3>
                                   <div className="progress mx-auto" style={{ height: '6px', width: '80%', background: 'rgba(0,0,0,0.1)' }}>
                                     <div className="progress-bar bg-warning" style={{ width: `${pct3}%` }}></div>
                                   </div>
-                                  <span className="text-muted mt-2 d-block" style={{ fontSize: '11px' }}>{pct3}% of total sets</span>
+                                  <span className="text-muted mt-2 d-block" style={{ fontSize: 'var(--fs-xs)' }}>{pct3}% of total sets</span>
                                 </div>
                               </div>
                               <div className="col-md-3">
                                 <div className="border rounded-4 p-3 text-center" style={{ background: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
                                   <span className="badge bg-danger-subtle text-danger py-1.5 px-2.5 rounded-pill mb-2">15+ Years (Critical)</span>
-                                  <h3 className="fw-bold mb-1 text-danger" style={{ fontSize: '20px' }}>{bracket4} Units</h3>
+                                  <h3 className="fw-bold mb-1 text-danger" style={{ fontSize: 'var(--fs-stat)' }}>{bracket4} Units</h3>
                                   <div className="progress mx-auto" style={{ height: '6px', width: '80%', background: 'rgba(0,0,0,0.1)' }}>
                                     <div className="progress-bar bg-danger" style={{ width: `${pct4}%` }}></div>
                                   </div>
-                                  <span className="text-muted mt-2 d-block" style={{ fontSize: '11px' }}>{pct4}% of total sets</span>
+                                  <span className="text-muted mt-2 d-block" style={{ fontSize: 'var(--fs-xs)' }}>{pct4}% of total sets</span>
                                 </div>
                               </div>
                             </>
@@ -688,14 +629,14 @@ const EquipmentCentral = () => {
 
                     {/* Custom SVG Vintage Histogram */}
                     <div className="card-farm glass-panel p-4">
-                      <h3 className="fw-bold mb-3" style={{ fontSize: '18px' }}>Equipment Age Distribution (Histogram)</h3>
+                      <h3 className="fw-bold mb-3" style={{ fontSize: 'var(--fs-h2)' }}>Equipment Age Distribution (Histogram)</h3>
                       <div className="d-flex align-items-end gap-3 px-3 pt-4 border-bottom" style={{ height: '220px' }}>
                         {Object.entries(stats.vintageChart).map(([year, count]) => {
                           const maxCount = Math.max(...Object.values(stats.vintageChart));
                           const heightPct = maxCount > 0 ? (count / maxCount) * 85 : 0;
                           return (
                             <div key={year} className="d-flex flex-column align-items-center flex-grow-1">
-                              <span className="fw-bold text-success mb-1.5" style={{ fontSize: '11px' }}>{count}</span>
+                              <span className="fw-bold text-success mb-1.5" style={{ fontSize: 'var(--fs-xs)' }}>{count}</span>
                               <div
                                 className="gradient-bg rounded-top-2 w-100"
                                 style={{
@@ -704,20 +645,20 @@ const EquipmentCentral = () => {
                                   transition: 'height 0.4s ease'
                                 }}
                               ></div>
-                              <span className="text-muted mt-2 fw-semibold" style={{ fontSize: '12px' }}>{year}</span>
+                              <span className="text-muted mt-2 fw-semibold" style={{ fontSize: 'var(--fs-xs)' }}>{year}</span>
                             </div>
                           );
                         })}
                       </div>
                       <div className="text-center mt-3">
-                        <span className="text-muted" style={{ fontSize: '11px' }}><Info size={12} className="inline me-1" /> Indicates count of items procured in corresponding budget year.</span>
+                        <span className="text-muted" style={{ fontSize: 'var(--fs-xs)' }}><Info size={12} className="inline me-1" /> Indicates count of items procured in corresponding budget year.</span>
                       </div>
                     </div>
 
                     {/* Vintages Items Ledger */}
                     <div className="card-farm glass-panel p-4">
-                      <h3 className="fw-bold mb-3" style={{ fontSize: '18px' }}>Serialized Stores Register</h3>
-                      <div className="table-responsive-farm" style={{ maxHeight: '300px', overflowY: 'auto' }}>
+                      <h3 className="fw-bold mb-3" style={{ fontSize: 'var(--fs-h2)' }}>Serialized Stores Register</h3>
+                      <div className="table-responsive-farm">
                         <table className="table table-hover glass-table align-middle mb-0">
                           <thead className="sticky-top bg-card" style={{ zIndex: 1 }}>
                             <tr>
@@ -731,7 +672,7 @@ const EquipmentCentral = () => {
                             </tr>
                           </thead>
                           <tbody>
-                            {stats.vintages.map((v, i) => (
+                            {vintagesPage.rows.map((v, i) => (
                               <tr key={i}>
                                 <td><span className="fw-bold text-success">{v.serialNumber}</span></td>
                                 <td><span className="text-muted fw-semibold" style={{ fontFamily: 'monospace' }}>{v.rfidTag}</span></td>
@@ -753,6 +694,7 @@ const EquipmentCentral = () => {
                           </tbody>
                         </table>
                       </div>
+                      {vintagesPage.controls}
                     </div>
                   </motion.div>
                 )}
@@ -769,8 +711,8 @@ const EquipmentCentral = () => {
                     {/* Defects logs */}
                     <div className="card-farm glass-panel p-4">
                       <div className="d-flex justify-content-between align-items-center mb-3">
-                        <h3 className="fw-bold mb-0" style={{ fontSize: '18px' }}>Active Defects Log</h3>
-                        <span className="text-muted fw-semibold" style={{ fontSize: '12px' }}>Logged by unit Storekeepers</span>
+                        <h3 className="fw-bold mb-0" style={{ fontSize: 'var(--fs-h2)' }}>Active Defects Log</h3>
+                        <span className="text-muted fw-semibold" style={{ fontSize: 'var(--fs-xs)' }}>Logged by unit Storekeepers</span>
                       </div>
 
                       <div className="table-responsive-farm">
@@ -792,7 +734,7 @@ const EquipmentCentral = () => {
                                 <td colSpan="7" className="text-center py-4 text-muted">No outstanding defects logged. Clean board!</td>
                               </tr>
                             ) : (
-                              stats.defects.map((d, i) => (
+                              defectsPage.rows.map((d, i) => (
                                 <tr key={i}>
                                   <td><span className="fw-bold text-success">{d.serialNumber}</span></td>
                                   <td>{d.nomenclature}</td>
@@ -812,7 +754,7 @@ const EquipmentCentral = () => {
                                     <button
                                       onClick={() => handleResolveDefect(d.itemId, d.id)}
                                       className="btn btn-sm btn-outline-success rounded-pill px-3 py-1"
-                                      style={{ fontSize: '11px' }}
+                                      style={{ fontSize: 'var(--fs-xs)' }}
                                     >
                                       Mark Resolved
                                     </button>
@@ -823,16 +765,17 @@ const EquipmentCentral = () => {
                           </tbody>
                         </table>
                       </div>
+                      {defectsPage.controls}
                     </div>
 
                     {/* Maintenance Log & Schedule actions */}
                     <div className="card-farm glass-panel p-4">
                       <div className="d-flex justify-content-between align-items-center mb-3">
-                        <h3 className="fw-bold mb-0" style={{ fontSize: '18px' }}>EME Maintenance Workshop History</h3>
-                        <span className="text-muted fw-semibold" style={{ fontSize: '12px' }}>Past service and repair activities</span>
+                        <h3 className="fw-bold mb-0" style={{ fontSize: 'var(--fs-h2)' }}>EME Maintenance Workshop History</h3>
+                        <span className="text-muted fw-semibold" style={{ fontSize: 'var(--fs-xs)' }}>Past service and repair activities</span>
                       </div>
 
-                      <div className="table-responsive-farm" style={{ maxHeight: '250px', overflowY: 'auto' }}>
+                      <div className="table-responsive-farm">
                         <table className="table glass-table align-middle mb-0">
                           <thead>
                             <tr>
@@ -851,7 +794,7 @@ const EquipmentCentral = () => {
                                 <td colSpan="7" className="text-center py-4 text-muted">No maintenance records logged.</td>
                               </tr>
                             ) : (
-                              stats.serviceRecords.map((r, i) => (
+                              serviceRecordsPage.rows.map((r, i) => (
                                 <tr key={i}>
                                   <td>{new Date(r.serviceDate).toLocaleDateString('en-IN')}</td>
                                   <td><span className="fw-bold text-success">{r.serialNumber}</span></td>
@@ -861,7 +804,7 @@ const EquipmentCentral = () => {
                                       {r.serviceType.toUpperCase()}
                                     </span>
                                   </td>
-                                  <td className="text-muted" style={{ fontSize: '13px' }}>{r.description}</td>
+                                  <td className="text-muted" style={{ fontSize: 'var(--fs-sm)' }}>{r.description}</td>
                                   <td>{r.servicedBy}</td>
                                   <td className="text-end fw-bold text-success">${r.cost}</td>
                                 </tr>
@@ -870,14 +813,15 @@ const EquipmentCentral = () => {
                           </tbody>
                         </table>
                       </div>
+                      {serviceRecordsPage.controls}
                     </div>
 
                     {/* Form to log new workshop event / defect */}
                     <div className="card-farm glass-panel p-4">
-                      <h3 className="fw-bold mb-3" style={{ fontSize: '18px' }}>Log Workshop Action / Defect</h3>
-                      <p className="text-muted mb-4" style={{ fontSize: '13px' }}>Select an item to report a defect or register a completed maintenance service event.</p>
+                      <h3 className="fw-bold mb-3" style={{ fontSize: 'var(--fs-h2)' }}>Log Workshop Action / Defect</h3>
+                      <p className="text-muted mb-4" style={{ fontSize: 'var(--fs-sm)' }}>Select an item to report a defect or register a completed maintenance service event.</p>
 
-                      <div className="table-responsive-farm" style={{ maxHeight: '200px', overflowY: 'auto' }}>
+                      <div className="table-responsive-farm">
                         <table className="table table-hover glass-table align-middle mb-0">
                           <thead>
                             <tr>
@@ -889,7 +833,7 @@ const EquipmentCentral = () => {
                             </tr>
                           </thead>
                           <tbody>
-                            {stats.vintages.map((v, i) => (
+                            {repairItemsPage.rows.map((v, i) => (
                               <tr key={i}>
                                 <td><span className="fw-bold text-success">{v.serialNumber}</span></td>
                                 <td>{v.nomenclature}</td>
@@ -903,7 +847,7 @@ const EquipmentCentral = () => {
                                         setShowDefectModal(true);
                                       }}
                                       className="btn btn-sm btn-outline-warning rounded-pill px-2.5 py-1"
-                                      style={{ fontSize: '11px' }}
+                                      style={{ fontSize: 'var(--fs-xs)' }}
                                     >
                                       Report Defect
                                     </button>
@@ -913,7 +857,7 @@ const EquipmentCentral = () => {
                                         setShowMaintModal(true);
                                       }}
                                       className="btn btn-sm btn-outline-info rounded-pill px-2.5 py-1"
-                                      style={{ fontSize: '11px' }}
+                                      style={{ fontSize: 'var(--fs-xs)' }}
                                     >
                                       Log Service
                                     </button>
@@ -924,6 +868,7 @@ const EquipmentCentral = () => {
                           </tbody>
                         </table>
                       </div>
+                      {repairItemsPage.controls}
                     </div>
                   </motion.div>
                 )}
@@ -932,28 +877,29 @@ const EquipmentCentral = () => {
                 {activeTab === 'rfid' && (
                   <motion.div
                     key="rfid"
-                    initial={{ opacity: 0, x: 10 }}
+                    initial={reduceMotion ? false : { opacity: 0, x: 10 }}
                     animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -10 }}
+                    exit={reduceMotion ? undefined : { opacity: 0, x: -10 }}
+                    transition={{ duration: 0.22, ease: 'easeOut' }}
                     className="d-flex flex-column gap-4"
                   >
                     {/* Live RFID telemetry list */}
                     <div className="card-farm glass-panel p-4">
                       <div className="d-flex justify-content-between align-items-center mb-3">
                         <div>
-                          <h3 className="fw-bold mb-1" style={{ fontSize: '18px' }}>Active RF Tags Telemetry</h3>
-                          <p className="text-muted mb-0" style={{ fontSize: '12px' }}>Real-time sensor logs from physical tags deployed on field equipment sets.</p>
+                          <h3 className="fw-bold mb-1" style={{ fontSize: 'var(--fs-h2)' }}>Active RF Tags Telemetry</h3>
+                          <p className="text-muted mb-0" style={{ fontSize: 'var(--fs-xs)' }}>Real-time sensor logs from physical tags deployed on field equipment sets.</p>
                         </div>
                         <button
                           onClick={() => window.open('/rfid-simulator', '_blank')}
                           className="btn btn-sm btn-outline-success rounded-pill px-3 py-1.5 fw-bold"
-                          style={{ fontSize: '12px' }}
+                          style={{ fontSize: 'var(--fs-xs)' }}
                         >
                           Open RFID Scanner Simulator <ArrowRight size={12} className="inline ms-1" />
                         </button>
                       </div>
 
-                      <div className="table-responsive-farm" style={{ maxHeight: '350px', overflowY: 'auto' }}>
+                      <div className="table-responsive-farm">
                         <table className="table glass-table align-middle mb-0">
                           <thead>
                             <tr>
@@ -967,7 +913,7 @@ const EquipmentCentral = () => {
                             </tr>
                           </thead>
                           <tbody>
-                            {stats.rfidLogs.map((log, i) => (
+                            {rfidLogsPage.rows.map((log, i) => (
                               <tr key={i}>
                                 <td>
                                   <span className="badge bg-success-subtle text-success py-1.5 px-3 rounded-pill border-success-subtle" style={{ fontFamily: 'monospace' }}>
@@ -977,7 +923,7 @@ const EquipmentCentral = () => {
                                 <td><span className="fw-bold text-success">{log.serialNumber}</span></td>
                                 <td>{log.nomenclature}</td>
                                 <td>
-                                  <span className="text-success fw-bold d-flex align-items-center gap-1.5" style={{ fontSize: '13px' }}>
+                                  <span className="text-success fw-bold d-flex align-items-center gap-1.5" style={{ fontSize: 'var(--fs-sm)' }}>
                                     <span className="d-inline-block rounded-circle bg-success animate-pulse" style={{ width: '8px', height: '8px' }}></span>
                                     {log.status}
                                   </span>
@@ -990,6 +936,7 @@ const EquipmentCentral = () => {
                           </tbody>
                         </table>
                       </div>
+                      {rfidLogsPage.controls}
                     </div>
                   </motion.div>
                 )}

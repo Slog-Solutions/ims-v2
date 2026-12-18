@@ -1,15 +1,30 @@
-import React, { useState, useRef, useEffect } from 'react';
+import usePagination from '../common/usePagination.jsx';
+import { useState, useRef, useEffect, useLayoutEffect } from 'react';
+import { flushSync } from 'react-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { toggleSidebar } from '../../store/slices/uiSlice.js';
 import { logoutUser } from '../../store/slices/authSlice.js';
 import { useTheme } from '../../context/ThemeContext.jsx';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom';
+import {
+  AnimatePresence, motion, useAnimationControls, useReducedMotion,
+} from 'framer-motion';
 import {
   Menu, Sun, Moon, Bell, LogOut, User,
-  Settings, ChevronRight, FileSpreadsheet, ShieldCheck,
-  Grid, BookOpen, LayoutDashboard, ShieldAlert, Shield
+  Settings, ChevronDown, ChevronRight, FileSpreadsheet,
+  Grid, BookOpen, LayoutDashboard, ShieldAlert
 } from 'lucide-react';
 import api from '../../api/api.js';
+import BrandMark from './BrandMark.jsx';
+import { easeOut } from '../../motion/tokens.ts';
+
+const TOP_LINKS = [
+  { to: '/dashboard', label: 'Dashboard' },
+  { to: '/catalog', label: 'Items' },
+  { to: '/vouchers', label: 'Voucher Logs' },
+  { to: '/condemnations', label: 'Condemnation' },
+  { to: '/reports', label: 'Ledgers' },
+];
 
 const PROFILE_MENU = {
   master: [
@@ -36,10 +51,59 @@ const Navbar = () => {
   const { user } = useSelector((state) => state.auth);
   const { unreadNotificationsCount, notifications, sidebarOpen } = useSelector((state) => state.ui);
   const { theme, toggleTheme } = useTheme();
+  const reduceMotion = useReducedMotion();
+  const navbarControls = useAnimationControls();
+  const bellControls = useAnimationControls();
+  const isCatalogPage = location.pathname === '/catalog';
 
-  const [profileOpen, setProfileOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState(null);
+  const profileOpen = openMenu === 'profile';
+  const notificationsOpen = openMenu === 'notifications';
+  const alertsPage = usePagination(notifications ?? [], notificationsOpen);
   const [scrolled, setScrolled] = useState(false);
-  const profileRef = useRef(null);
+  const menuRef = useRef(null);
+  const linksSlot = useRef(null);
+  const links = useRef(null);
+
+  // Keep the links measurable when hidden so they can return as soon as they fit.
+  useLayoutEffect(() => {
+    const slot = linksSlot.current;
+    const row = links.current;
+    const update = () => slot.classList.toggle('is-compact', row.offsetWidth > slot.clientWidth);
+    const observer = new ResizeObserver(update);
+    observer.observe(slot);
+    observer.observe(row);
+    update();
+    return () => observer.disconnect();
+  }, []);
+  const themeFadeTimeout = useRef(null);
+  const previousUnreadCount = useRef(unreadNotificationsCount);
+
+  useEffect(() => {
+    if (isCatalogPage && !reduceMotion) {
+      navbarControls.set({ y: -24, opacity: 0, filter: 'blur(8px)' });
+      navbarControls.start({
+        y: 0,
+        opacity: 1,
+        filter: 'blur(0px)',
+        transition: { duration: 0.4, ease: easeOut },
+      });
+    } else {
+      navbarControls.set({ y: 0, opacity: 1, filter: 'blur(0px)' });
+    }
+  }, [isCatalogPage, navbarControls, reduceMotion]);
+
+  useEffect(() => {
+    if (unreadNotificationsCount > previousUnreadCount.current && !reduceMotion) {
+      bellControls.start({
+        rotate: [0, -12, 12, -9, 9, 0],
+        transition: { duration: 0.5, ease: easeOut },
+      });
+    }
+    previousUnreadCount.current = unreadNotificationsCount;
+  }, [bellControls, reduceMotion, unreadNotificationsCount]);
+
+  useEffect(() => () => window.clearTimeout(themeFadeTimeout.current), []);
 
   useEffect(() => {
     const getScrollEl = () => document.querySelector('.main-content');
@@ -68,8 +132,8 @@ const Navbar = () => {
 
   useEffect(() => {
     const handler = (e) => {
-      if (profileRef.current && !profileRef.current.contains(e.target)) {
-        setProfileOpen(false);
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setOpenMenu(null);
       }
     };
     document.addEventListener('mousedown', handler);
@@ -77,14 +141,36 @@ const Navbar = () => {
   }, []);
 
   useEffect(() => {
-    const handler = (e) => { if (e.key === 'Escape') setProfileOpen(false); };
+    const handler = (e) => { if (e.key === 'Escape') setOpenMenu(null); };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, []);
 
   const handleLogout = () => {
-    setProfileOpen(false);
+    setOpenMenu(null);
     dispatch(logoutUser()).then(() => navigate('/login'));
+  };
+
+  const handleThemeToggle = (event) => {
+    const root = document.documentElement;
+    const { left, top, width, height } = event.currentTarget.getBoundingClientRect();
+    root.style.setProperty('--theme-reveal-x', `${left + width / 2}px`);
+    root.style.setProperty('--theme-reveal-y', `${top + height / 2}px`);
+
+    if (!reduceMotion && typeof document.startViewTransition === 'function') {
+      document.startViewTransition(() => flushSync(toggleTheme));
+      return;
+    }
+
+    root.classList.remove('theme-motion-fade');
+    window.clearTimeout(themeFadeTimeout.current);
+    void root.offsetWidth;
+    root.classList.add('theme-motion-fade');
+    flushSync(toggleTheme);
+    themeFadeTimeout.current = window.setTimeout(
+      () => root.classList.remove('theme-motion-fade'),
+      300,
+    );
   };
 
   const handleMarkAllRead = async () => {
@@ -99,78 +185,93 @@ const Navbar = () => {
   const menuItems = PROFILE_MENU[user?.role] ?? PROFILE_MENU.establishment;
 
   return (
-    <nav className={`navbar-farm ${scrolled ? 'navbar-scrolled' : ''}`} role="banner">
-      {/* Left side: Show brand & toggle when sidebar is collapsed */}
+    <motion.nav
+      className={`navbar-farm ${scrolled ? 'navbar-scrolled' : ''}${isCatalogPage ? ' navbar-catalog-motion' : ''}`}
+      role="banner"
+      initial={isCatalogPage && !reduceMotion ? { y: -24, opacity: 0, filter: 'blur(8px)' } : false}
+      animate={navbarControls}
+    >
       <div className="navbar-left">
-        {!sidebarOpen && (
-          <div className="d-flex align-items-center gap-2">
-            <button
-              className="sidebar-toggle me-1"
-              onClick={() => dispatch(toggleSidebar())}
-              aria-label="Toggle navigation menu"
-            >
-              <Menu size={20} color="#FFFFFF" />
-            </button>
-            <Link to="/" className="navbar-brand-farm text-decoration-none">
-              <div className="navbar-brand-merged">
-                <div className="navbar-brand-icon-box">
-                  <Shield size={20} className="navbar-brand-shield" />
-                </div>
-                <span className="navbar-brand-title text-white">BEG &amp; Centre</span>
-              </div>
-            </Link>
-          </div>
-        )}
+        <button
+          className="sidebar-toggle"
+          aria-controls="main-sidebar"
+          aria-expanded={sidebarOpen}
+          onClick={() => dispatch(toggleSidebar())}
+          aria-label={sidebarOpen ? 'Collapse navigation menu' : 'Expand navigation menu'}
+          title={sidebarOpen ? 'Collapse menu' : 'Expand menu'}
+        >
+          <Menu size={24} stroke="currentColor" strokeWidth={2.2} />
+        </button>
+        <Link to="/dashboard" className="navbar-brand-farm text-decoration-none">
+          <BrandMark />
+          <span className="navbar-brand-title">BEG &amp; Centre</span>
+        </Link>
         {user?.role === 'establishment' && (
-          <span className="badge-pending ms-2 px-2 py-1 rounded-3" style={{ fontSize: 'var(--fs-xs)' }}>
+          <span title={user.establishmentName} className="badge-pending px-2 py-1 rounded-3" style={{ fontSize: 'var(--fs-xs)' }}>
             {user?.establishmentName}
           </span>
         )}
       </div>
 
-      {/* Right side: settings, theme toggle, and profile */}
+      <div className="navbar-links-slot" ref={linksSlot}>
+        <div ref={links} className="navbar-main-links" aria-label="Quick navigation">
+          {TOP_LINKS.map(({ to, label }) => {
+            const isActive = location.pathname === to;
+            return (
+              <NavLink
+                key={to}
+                to={to}
+                className={({ isActive: routeIsActive }) => `navbar-main-link${routeIsActive ? ' is-active' : ''}`}
+              >
+                {label}
+                {isActive && (
+                  <motion.span
+                    className="navbar-active-indicator"
+                    layoutId="navbar-active-indicator"
+                    transition={{ duration: reduceMotion ? 0.01 : 0.35, ease: easeOut }}
+                    aria-hidden="true"
+                  />
+                )}
+              </NavLink>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="navbar-right">
-        {/* Theme toggle */}
         <button
-          className="nav-icon-btn press-scale"
-          onClick={toggleTheme}
+          className="nav-icon-btn press-scale navbar-theme-toggle"
+          onClick={handleThemeToggle}
           aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
         >
-          {theme === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
+          <AnimatePresence mode="sync" initial={false}>
+            <motion.span
+              key={theme}
+              className="navbar-theme-icon"
+              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, rotate: -180 }}
+              animate={{ opacity: 1, rotate: 0 }}
+              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, rotate: 180 }}
+              transition={{ duration: reduceMotion ? 0.01 : 0.3, ease: easeOut }}
+              aria-hidden="true"
+            >
+              {theme === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
+            </motion.span>
+          </AnimatePresence>
         </button>
 
-        {/* Quick Nav Shortcut (Voucher logs) */}
-        <button
-          className="nav-icon-btn nav-icon-btn--labeled press-scale"
-          onClick={() => navigate('/vouchers')}
-          title="Vouchers"
-        >
-          <FileSpreadsheet size={19} />
-          <span className="nav-icon-label text-white">Vouchers</span>
-        </button>
-
-        {/* Quick Nav Shortcut (Ledger sheets) */}
-        <button
-          className="nav-icon-btn nav-icon-btn--labeled press-scale"
-          onClick={() => navigate('/reports')}
-          title="Ledgers"
-        >
-          <BookOpen size={19} />
-          <span className="nav-icon-label text-white">Ledgers</span>
-        </button>
-
-        {/* Notifications Dropdown */}
-        <div className="dropdown">
+        <div className="dropdown" ref={notificationsOpen ? menuRef : null}>
           <button
             className="nav-icon-btn position-relative press-scale"
             type="button"
             id="notificationsDropdown"
-            data-bs-toggle="dropdown"
-            data-bs-auto-close="outside"
-            aria-expanded="false"
+            onClick={() => setOpenMenu(notificationsOpen ? null : 'notifications')}
+            aria-expanded={notificationsOpen}
             aria-label={`Notifications${unreadNotificationsCount > 0 ? `, ${unreadNotificationsCount} unread` : ''}`}
           >
-            <Bell size={19} />
+            <motion.span animate={bellControls}>
+              <Bell size={19} />
+            </motion.span>
             {unreadNotificationsCount > 0 && (
               <span className="notif-badge">
                 {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
@@ -179,8 +280,7 @@ const Navbar = () => {
           </button>
 
           <div
-            className="dropdown-menu dropdown-menu-end card-farm p-0 border-0"
-            style={{ width: 'min(320px, 92vw)', minWidth: '260px' }}
+            className={`dropdown-menu notifications-menu card-farm p-0 border-0${notificationsOpen ? " show" : ""}`}
             aria-labelledby="notificationsDropdown"
           >
             <div
@@ -204,10 +304,10 @@ const Navbar = () => {
                   No notifications yet
                 </p>
               ) : (
-                notifications.map((n) => (
+                alertsPage.rows.map((n) => (
                   <div
                     key={n._id}
-                    className={`px-3 py-2 ${n.status?.isRead ? '' : 'notif-unread'}`}
+                    className={`data-row px-3 py-2 ${n.status?.isRead ? '' : 'notif-unread'}`}
                     style={{ borderBottom: '1px solid var(--border-color)' }}
                   >
                     <div className="fw-semibold text-success" style={{ fontSize: 'var(--fs-sm)', lineHeight: 1.3, color: 'var(--primary-green-light)' }}>
@@ -220,14 +320,17 @@ const Navbar = () => {
                 ))
               )}
             </div>
+            {alertsPage.controls}
           </div>
         </div>
 
+        <span className="navbar-control-divider" aria-hidden="true" />
+
         {/* Profile Dropdown */}
-        <div className="profile-dropdown-wrap" ref={profileRef}>
+        <div className="profile-dropdown-wrap" ref={profileOpen ? menuRef : null}>
           <button
             className="user-pill press-scale"
-            onClick={() => setProfileOpen((v) => !v)}
+            onClick={() => setOpenMenu(profileOpen ? null : 'profile')}
             aria-haspopup="true"
             aria-expanded={profileOpen}
             aria-label="Account menu"
@@ -244,11 +347,12 @@ const Navbar = () => {
               </div>
             )}
             <div className="user-info d-none d-sm-block text-start">
-              <div className="user-name">{user?.fullName || 'Military Officer'}</div>
+              <div className="user-name" title={user?.fullName}>{user?.fullName || 'Military Officer'}</div>
               <div className="user-role" style={{ textTransform: 'capitalize' }}>
                 {user?.role === 'master' ? 'HQ Master' : user?.establishmentName}
               </div>
             </div>
+            <ChevronDown className="user-pill-chevron" size={16} aria-hidden="true" />
           </button>
 
           {profileOpen && (
@@ -258,7 +362,7 @@ const Navbar = () => {
                   {user?.firstName?.charAt(0)?.toUpperCase() ?? <User size={18} />}
                 </div>
                 <div className="pd-user-info text-start">
-                  <div className="pd-user-name">{user?.fullName}</div>
+                  <div className="pd-user-name">{user?.fullName || 'Military Officer'}</div>
                   <div className="pd-user-sub" style={{ fontSize: 'var(--fs-2xs)', color: 'var(--text-muted)' }}>
                     {user?.serviceNumber} | {user?.designation}
                   </div>
@@ -274,7 +378,7 @@ const Navbar = () => {
                     key={to}
                     className="pd-item"
                     role="menuitem"
-                    onClick={() => { setProfileOpen(false); navigate(to); }}
+                    onClick={() => { setOpenMenu(null); navigate(to); }}
                   >
                     <span className="pd-item-icon">
                       <Icon size={18} />
@@ -295,7 +399,7 @@ const Navbar = () => {
           )}
         </div>
       </div>
-    </nav>
+    </motion.nav>
   );
 };
 

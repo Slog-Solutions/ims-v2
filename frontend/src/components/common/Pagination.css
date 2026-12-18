@@ -1,0 +1,30 @@
+.list-pager, .list-pager > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.list-pager {
+  justify-content: space-between;
+  border-top: 1px solid var(--border-color);
+  padding: 12px 4px 4px;
+  margin-top: 10px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.list-pager button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
+  color: var(--text-dark);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  font: inherit;
+}
+.list-pager button:disabled { opacity: .4; }
+.list-pager button:enabled:hover { border-color: #239679; }
+.list-pager button[aria-current] { color: white; background: #09674f; border-color: transparent; }

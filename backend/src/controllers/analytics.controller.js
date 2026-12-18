@@ -10,23 +10,68 @@ import asyncHandler from '../utils/asyncHandler.js';
 import { USER_ROLES, VOUCHER_STATUS, CONDEMNATION_STATUS } from '../utils/constants.js';
 
 // Helper to get latest stock balances for an establishment
-const getLowStockCount = async (establishmentId) => {
-  const items = await Item.find({ isActive: true });
-  let lowStockCount = 0;
+const getStockCounts = async (establishmentId) => {
+  const [items, latestBalances] = await Promise.all([
+    Item.find({ isActive: true }).select('_id minStockLevel').lean(),
+    StockLedger.aggregate([
+      { $match: { establishment: establishmentId } },
+      { $sort: { createdAt: -1 } },
+      { $group: { _id: '$item', lastBalance: { $first: '$closingBalance' } } },
+    ]),
+  ]);
+  const balancesByItem = new Map(latestBalances.map(({ _id, lastBalance }) => [String(_id), lastBalance]));
 
-  for (const item of items) {
-    const lastTx = await StockLedger.findOne({
-      item: item._id,
-      establishment: establishmentId,
-    }).sort({ createdAt: -1 });
+  return {
+    stockItemsCount: latestBalances.filter(({ lastBalance }) => lastBalance > 0).length,
+    lowStockCount: items.reduce((count, item) => (
+      (balancesByItem.get(String(item._id)) ?? 0) < item.minStockLevel ? count + 1 : count
+    ), 0),
+  };
+};
 
-    const balance = lastTx ? lastTx.closingBalance : 0;
-    if (balance < item.minStockLevel) {
-      lowStockCount++;
-    }
-  }
+// Count each tagged item once. Equipment under repair or down takes precedence over location.
+const byGroup = (field, model, label) => [
+  { $group: {
+    _id: '$' + field,
+    stored: { $sum: { $cond: [{ $eq: ['$category', 'stored'] }, 1, 0] } },
+    deployed: { $sum: { $cond: [{ $eq: ['$category', 'deployed'] }, 1, 0] } },
+    underRepair: { $sum: { $cond: [{ $eq: ['$category', 'under_repair'] }, 1, 0] } },
+    unserviceable: { $sum: { $cond: [{ $eq: ['$category', 'unserviceable'] }, 1, 0] } },
+  } },
+  { $lookup: { from: model.collection.name, localField: '_id', foreignField: '_id', as: 'group' } },
+  { $project: {
+    _id: 0, id: '$_id', name: { $ifNull: [{ $first: '$group.' + label }, 'Unknown'] },
+    stored: 1, deployed: 1, underRepair: 1, unserviceable: 1,
+  } },
+  { $sort: { name: 1, id: 1 } },
+];
 
-  return lowStockCount;
+const getEquipmentStats = async (scope) => {
+  const [distribution] = await PhysicalStoreItem.aggregate([
+    { $match: scope },
+    { $project: {
+      establishment: 1, item: 1,
+      category: { $cond: [
+        { $eq: ['$serviceability', 'serviceable'] },
+        { $cond: [{ $eq: ['$status', 'stored'] }, 'stored', 'deployed'] },
+        '$serviceability',
+      ] },
+    } },
+    { $facet: {
+      establishments: byGroup('establishment', User, 'establishmentName'),
+      nomenclature: byGroup('item', Item, 'nomenclature'),
+    } },
+  ]);
+  const sum = key => distribution.establishments.reduce((total, row) => total + row[key], 0);
+  const storedCount = sum('stored');
+  const deployedCount = sum('deployed');
+  const underRepairCount = sum('underRepair');
+  const unserviceableCount = sum('unserviceable');
+  const serviceableCount = storedCount + deployedCount;
+  return {
+    distribution, storedCount, deployedCount, underRepairCount, unserviceableCount, serviceableCount,
+    totalPhysicalItems: serviceableCount + underRepairCount + unserviceableCount,
+  };
 };
 
 // @desc    Get Dashboard statistics depending on the user role
@@ -37,26 +82,31 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
 
   if (role === USER_ROLES.MASTER) {
     // HQ Master statistics
-    const nomenclatureCount = await Item.countDocuments({ isActive: true });
-    const establishmentCount = await User.countDocuments({ role: USER_ROLES.ESTABLISHMENT, isActive: true });
-    const pendingVouchers = await Voucher.countDocuments({ status: VOUCHER_STATUS.PENDING });
-    const pendingCondemnations = await Condemnation.countDocuments({ status: CONDEMNATION_STATUS.PENDING });
-    
-    // Physical store metrics
-    const totalPhysicalItems = await PhysicalStoreItem.countDocuments();
-    const serviceableCount = await PhysicalStoreItem.countDocuments({ serviceability: 'serviceable' });
-    const underRepairCount = await PhysicalStoreItem.countDocuments({ serviceability: 'under_repair' });
-    const activeTasksCount = await Task.countDocuments({ status: { $in: ['planned', 'active'] } });
-
-    const recentVouchers = await Voucher.find()
-      .populate('submittedBy', 'establishmentName firstName lastName')
-      .sort({ createdAt: -1 })
-      .limit(6);
-
-    const recentCondemnations = await Condemnation.find()
-      .populate('establishment', 'establishmentName')
-      .sort({ createdAt: -1 })
-      .limit(6);
+    const [
+      nomenclatureCount,
+      establishmentCount,
+      pendingVouchers,
+      pendingCondemnations,
+      equipment,
+      activeTasksCount,
+      recentVouchers,
+      recentCondemnations,
+    ] = await Promise.all([
+      Item.countDocuments({ isActive: true }),
+      User.countDocuments({ role: USER_ROLES.ESTABLISHMENT, isActive: true }),
+      Voucher.countDocuments({ status: VOUCHER_STATUS.PENDING }),
+      Condemnation.countDocuments({ status: CONDEMNATION_STATUS.PENDING }),
+      getEquipmentStats({}),
+      Task.countDocuments({ status: { $in: ['planned', 'active'] } }),
+      Voucher.find()
+        .populate('submittedBy', 'establishmentName firstName lastName')
+        .sort({ createdAt: -1 })
+        .limit(6),
+      Condemnation.find()
+        .populate('establishment', 'establishmentName')
+        .sort({ createdAt: -1 })
+        .limit(6),
+    ]);
 
     res.status(200).json(
       ApiResponse.success({
@@ -65,9 +115,7 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
           establishmentCount,
           pendingVouchers,
           pendingCondemnations,
-          totalPhysicalItems,
-          serviceableCount,
-          underRepairCount,
+          ...equipment,
           activeTasksCount,
         },
         recentVouchers,
@@ -76,29 +124,28 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
     );
   } else {
     // Establishment Unit statistics
-    const pendingVouchers = await Voucher.countDocuments({ submittedBy: _id, status: VOUCHER_STATUS.PENDING });
-    const pendingCondemnations = await Condemnation.countDocuments({ establishment: _id, status: CONDEMNATION_STATUS.PENDING });
-    
-    // Physical store metrics for specific unit
-    const totalPhysicalItems = await PhysicalStoreItem.countDocuments({ establishment: _id });
-    const serviceableCount = await PhysicalStoreItem.countDocuments({ establishment: _id, serviceability: 'serviceable' });
-    const underRepairCount = await PhysicalStoreItem.countDocuments({ establishment: _id, serviceability: 'under_repair' });
-    const activeTasksCount = await Task.countDocuments({ assignedEstablishment: _id, status: { $in: ['planned', 'active'] } });
-
-    // Find count of items with positive balances
-    const ledgerItems = await StockLedger.aggregate([
-      { $match: { establishment: _id } },
-      { $sort: { createdAt: -1 } },
-      { $group: { _id: '$item', lastBalance: { $first: '$closingBalance' } } },
-      { $match: { lastBalance: { $gt: 0 } } }
+    const [
+      pendingVouchers,
+      pendingCondemnations,
+      equipment,
+      activeTasksCount,
+      stockCounts,
+      recentVouchers,
+      recentCondemnations,
+    ] = await Promise.all([
+      Voucher.countDocuments({ submittedBy: _id, status: VOUCHER_STATUS.PENDING }),
+      Condemnation.countDocuments({ establishment: _id, status: CONDEMNATION_STATUS.PENDING }),
+      getEquipmentStats({ establishment: _id }),
+      Task.countDocuments({ assignedEstablishment: _id, status: { $in: ['planned', 'active'] } }),
+      getStockCounts(_id),
+      Voucher.find({ submittedBy: _id })
+        .sort({ createdAt: -1 })
+        .limit(6),
+      Condemnation.find({ establishment: _id })
+        .sort({ createdAt: -1 })
+        .limit(6),
     ]);
-    
-    const stockItemsCount = ledgerItems.length;
-    const lowStockCount = await getLowStockCount(_id);
-
-    const recentVouchers = await Voucher.find({ submittedBy: _id })
-      .sort({ createdAt: -1 })
-      .limit(6);
+    const { stockItemsCount, lowStockCount } = stockCounts;
 
     res.status(200).json(
       ApiResponse.success({
@@ -107,12 +154,11 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
           pendingVouchers,
           pendingCondemnations,
           lowStockCount,
-          totalPhysicalItems,
-          serviceableCount,
-          underRepairCount,
+          ...equipment,
           activeTasksCount,
         },
         recentVouchers,
+        recentCondemnations,
       })
     );
   }

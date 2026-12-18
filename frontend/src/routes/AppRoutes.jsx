@@ -1,6 +1,10 @@
-import React, { lazy, Suspense } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
-import { useSelector } from 'react-redux';
+import { lazy, Suspense } from 'react';
+import { Routes, Route, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useDispatch, useSelector } from 'react-redux';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { easeOut } from '../motion/tokens.ts';
+import { loadCurrentUser } from '../store/slices/authSlice.js';
+import RenderErrorBoundary from '../components/common/RenderErrorBoundary.jsx';
 
 // Auth Pages (Lazy loaded)
 const Login = lazy(() => import('../pages/auth/Login.jsx'));
@@ -24,13 +28,16 @@ import Navbar from '../components/layout/Navbar.jsx';
 /* ─── Skeleton Page Loader ─────────────────────────────── */
 const PageFallbackLoader = () => (
   <div
+    className="route-loading-skeleton"
+    role="status"
+    aria-label="Loading page"
+    aria-busy="true"
     style={{
       display: 'flex',
       flexDirection: 'column',
       gap: 'var(--space-lg)',
       padding: 'var(--space-xl)',
-      minHeight: '100vh',
-      background: 'var(--bg-cream)',
+      minHeight: '55vh',
     }}
   >
     {/* Title skeleton */}
@@ -70,7 +77,7 @@ const PageFallbackLoader = () => (
 
 const Layout = ({ children }) => {
   return (
-    <div className="app-container">
+    <div className="app-container dashboard-shell">
       {/* Global Background Photo, Grid & Watermark */}
       <div className="app-bg-photo" aria-hidden="true" />
       <div className="app-bg-overlay" aria-hidden="true" />
@@ -81,10 +88,10 @@ const Layout = ({ children }) => {
         <span className="app-bg-word">INVENTORY</span>
       </div>
 
+      <Navbar />
       <div className="app-body-layout">
         <Sidebar />
         <div className="app-main-area">
-          <Navbar />
           <main className="main-content">
             {children}
           </main>
@@ -94,22 +101,78 @@ const Layout = ({ children }) => {
   );
 };
 
-const ProtectedRoute = ({ children, allowedRoles }) => {
-  const { isAuthenticated, user, loading } = useSelector((state) => state.auth);
+const ProtectedRoute = () => {
+  const { isAuthenticated, loading, error } = useSelector((state) => state.auth);
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const reduceMotion = useReducedMotion();
 
   if (loading) {
-    return <PageFallbackLoader />;
+    const loadingContent = <PageFallbackLoader />;
+    return localStorage.getItem('accessToken')
+      ? <Layout>{loadingContent}</Layout>
+      : loadingContent;
   }
 
   if (!isAuthenticated) {
+    if (localStorage.getItem('accessToken') && error) {
+      return (
+        <div className="dashboard-content">
+          <div className="card-farm p-4 text-center" role="alert">
+            <h2 className="h5 fw-bold mb-2">Could not restore your session</h2>
+            <p className="text-muted mb-3">{error}</p>
+            <button
+              type="button"
+              onClick={() => dispatch(loadCurrentUser())}
+              className="btn btn-primary-farm press-scale me-2"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/login', { replace: true })}
+              className="btn btn-outline-secondary"
+            >
+              Sign in
+            </button>
+          </div>
+        </div>
+      );
+    }
     return <Navigate to="/login" replace />;
   }
 
-  if (allowedRoles && !allowedRoles.includes(user.role)) {
-    return <Navigate to="/dashboard" replace />;
-  }
-
-  return <Layout>{children}</Layout>;
+  return (
+    <RenderErrorBoundary
+      title="Inventory app unavailable"
+      message="The app shell encountered an error. Reload the page to recover."
+      onRetry={() => window.location.reload()}
+      retryLabel="Reload page"
+    >
+      <Layout>
+        <RenderErrorBoundary
+          key={location.pathname}
+          onRetry={() => window.location.reload()}
+          retryLabel="Reload page"
+        >
+          <Suspense fallback={<PageFallbackLoader />}>
+            <AnimatePresence mode="sync" initial={false}>
+              <motion.div
+                key={location.pathname}
+                initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
+                animate={reduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+                exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -12 }}
+                transition={reduceMotion ? { duration: 0.25 } : { duration: 0.3, ease: easeOut }}
+              >
+                <Outlet />
+              </motion.div>
+            </AnimatePresence>
+          </Suspense>
+        </RenderErrorBoundary>
+      </Layout>
+    </RenderErrorBoundary>
+  );
 };
 
 const AppRoutes = () => {
@@ -130,96 +193,18 @@ const AppRoutes = () => {
           }
         />
 
-        {/* Protected General Routes */}
-        <Route
-          path="/dashboard"
-          element={
-            <ProtectedRoute>
-              <Dashboard />
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="/items"
-          element={
-            <ProtectedRoute>
-              <NomenclatureMaster />
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="/catalog"
-          element={
-            <ProtectedRoute>
-              <ItemsCatalog />
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="/vouchers"
-          element={
-            <ProtectedRoute>
-              <Vouchers />
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="/condemnations"
-          element={
-            <ProtectedRoute>
-              <Condemnations />
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="/reports"
-          element={
-            <ProtectedRoute>
-              <Reports />
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="/equipment-sets"
-          element={
-            <ProtectedRoute>
-              <EquipmentCentral />
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="/tasks"
-          element={
-            <ProtectedRoute>
-              <TaskPlanner />
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="/rfid-simulator"
-          element={
-            <ProtectedRoute>
-              <RfidSimulator />
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="/profile"
-          element={
-            <ProtectedRoute>
-              <Profile />
-            </ProtectedRoute>
-          }
-        />
+        <Route element={<ProtectedRoute />}>
+          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/items" element={<NomenclatureMaster />} />
+          <Route path="/catalog" element={<ItemsCatalog />} />
+          <Route path="/vouchers" element={<Vouchers />} />
+          <Route path="/condemnations" element={<Condemnations />} />
+          <Route path="/reports" element={<Reports />} />
+          <Route path="/equipment-sets" element={<EquipmentCentral />} />
+          <Route path="/tasks" element={<TaskPlanner />} />
+          <Route path="/rfid-simulator" element={<RfidSimulator />} />
+          <Route path="/profile" element={<Profile />} />
+        </Route>
 
         {/* Fallback Redirect */}
         <Route

@@ -1,10 +1,13 @@
 import { v2 as cloudinary } from 'cloudinary';
+import ApiError from '../utils/ApiError.js';
 
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
+if (!process.env.CLOUDINARY_URL) {
+  cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+  });
+}
 
 /**
  * Upload a buffer to Cloudinary
@@ -14,6 +17,18 @@ cloudinary.config({
  * @returns {Promise<object>} Cloudinary upload result
  */
 export const uploadToCloudinary = (buffer, folder = 'nomenclature-items', options = {}) => {
+  const missingConfig = [
+    'CLOUDINARY_CLOUD_NAME',
+    'CLOUDINARY_API_KEY',
+    'CLOUDINARY_API_SECRET',
+  ].filter((key) => !cloudinary.config()[key.slice('CLOUDINARY_'.length).toLowerCase()]);
+
+  if (missingConfig.length > 0) {
+    return Promise.reject(ApiError.serviceUnavailable(
+      `Image uploads are not configured. Set ${missingConfig.join(', ')} in the backend environment.`,
+    ));
+  }
+
   return new Promise((resolve, reject) => {
     const uploadStream = cloudinary.uploader.upload_stream(
       {

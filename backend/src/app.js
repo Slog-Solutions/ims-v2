@@ -12,6 +12,7 @@ import { configurePassport } from './config/passport.js';
 import { globalRateLimiter } from './middleware/rateLimiter.middleware.js';
 import { errorHandler, notFound } from './middleware/error.middleware.js';
 import routes from './routes/index.js';
+import { itemImageDir, itemImagePath } from './config/itemImages.js';
 
 const app = express();
 
@@ -123,6 +124,11 @@ app.get('/health', (req, res) => {
 /**
  * API Routes
  */
+if (process.env.NODE_ENV === 'development') {
+  app.get(itemImagePath + '/:id([a-f0-9-]{36}).webp', (req, res) => {
+    res.sendFile(req.params.id + '.webp', { root: itemImageDir });
+  });
+}
 app.use('/api/v1', routes);
 
 /**

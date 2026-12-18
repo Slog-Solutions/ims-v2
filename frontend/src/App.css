@@ -4,3 +4,79 @@
   display: flex;
   flex-direction: column;
 }
+
+/* Use the same scale for Bootstrap components and custom page layouts. */
+@media screen {
+  h1, .h1 { font-size: var(--fs-h1); }
+  h2, .h2, .modal-title { font-size: var(--fs-h2); }
+  h3, h4, h5, h6, .h3, .h4, .h5, .h6, .card-title { font-size: var(--fs-h3); }
+  small, .small, .form-text, .badge { font-size: var(--fs-xs); }
+  .form-label, .form-check-label, .table th { font-size: var(--fs-sm); }
+  .table td, .form-control, .input-group-text { font-size: var(--fs-body); }
+  .form-select, .dropdown-item, .nav-link { font-size: var(--fs-control); }
+
+  .text-muted { color: var(--text-muted) !important; }
+  .text-success { color: var(--text-green) !important; }
+  .text-warning { color: var(--text-warning) !important; }
+  .text-danger { color: var(--text-danger) !important; }
+  .btn-outline-success {
+    --bs-btn-color: var(--text-green);
+    --bs-btn-hover-bg: var(--dashboard-active-green);
+  }
+
+  .btn {
+    --bs-btn-font-size: var(--fs-control);
+    --bs-btn-padding-x: 0.875rem;
+    --bs-btn-padding-y: 0.375rem;
+  }
+
+  .btn-sm {
+    --bs-btn-padding-x: 0.625rem;
+    --bs-btn-padding-y: 0.25rem;
+  }
+
+  .form-control, .form-select {
+    min-width: 0;
+    min-height: var(--ui-control-height);
+    padding-block: 0.375rem;
+  }
+
+  .form-label { margin-bottom: 0.3125rem; }
+  .modal {
+    --bs-modal-padding: var(--ui-padding);
+    --bs-modal-header-padding: var(--ui-gap) var(--ui-padding);
+  }
+
+  .modal-content {
+    max-height: calc(100dvh - 2 * var(--bs-modal-margin));
+    overflow-y: auto;
+  }
+  .modal-body { overflow-y: auto; }
+  .modal-content.p-4 :is(.modal-header, .modal-body, .modal-footer) { padding-inline: 0; }
+  .bulk-add-content.container.py-4 { padding: var(--ui-padding) !important; }
+  .bulk-add-content .gap-4 { gap: var(--ui-gap) !important; }
+  .bulk-add-content .btn { padding-inline: 0.75rem !important; }
+  .bulk-add-header .text-muted { font-size: var(--fs-sm); }
+
+  .dashboard-shell .container-fluid { padding-inline: 0; }
+  .dashboard-shell .container-fluid:has(> .row) { padding-inline: calc(var(--ui-gap) / 2); }
+  .dashboard-shell .row.g-4 {
+    --bs-gutter-x: var(--ui-gap);
+    --bs-gutter-y: var(--ui-gap);
+  }
+
+  :is(.dashboard-shell, .modal) .p-4 { padding: var(--ui-padding) !important; }
+  :is(.dashboard-shell, .modal) .p-5 { padding: var(--space-xl) !important; }
+  :is(.dashboard-shell, .modal) .mb-4 { margin-bottom: var(--ui-padding) !important; }
+  :is(.dashboard-shell, .modal) .gap-3 { gap: var(--ui-gap) !important; }
+  :is(.dashboard-shell, .modal) .gap-4 { gap: var(--ui-padding) !important; }
+}
+
+@media (max-width: 360px) {
+  .dashboard-shell .navbar-farm .navbar-brand-title {
+    font-size: 12px !important;
+    white-space: normal;
+    line-height: 1.1;
+    max-width: 55px;
+  }
+}

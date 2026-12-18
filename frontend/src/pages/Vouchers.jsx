@@ -1,22 +1,24 @@
+import usePagination, { useRegisterPage } from '../components/common/usePagination.jsx';
+import fetchAllItems from '../api/fetchAllItems.js';
+import './RegisterTypography.css';
 import React, { useState, useEffect } from 'react';
 import { useSelector } from 'react-redux';
 import { useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   FileSpreadsheet, Plus, Search, Trash2, Printer,
-  Check, X, ArrowUpRight, ArrowDownLeft, Calendar,
+  Check, X, ArrowRight, ArrowUpRight, ArrowDownLeft, Calendar,
   User, Shield, Clipboard, ClipboardList, MapPin
 } from 'lucide-react';
 import api from '../api/api.js';
+import TableLoadingSkeleton from '../components/common/TableLoadingSkeleton.jsx';
 
 const Vouchers = () => {
   const { user } = useSelector((state) => state.auth);
   const isMaster = user?.role === 'master';
   const location = useLocation();
 
-  const [vouchers, setVouchers] = useState([]);
   const [itemsList, setItemsList] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [typeFilter, setTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedVoucher, setSelectedVoucher] = useState(null);
@@ -31,37 +33,21 @@ const Vouchers = () => {
   const [formItems, setFormItems] = useState([{ item: '', qty: 1, remarks: '' }]);
   const [formError, setFormError] = useState('');
 
-  const fetchVouchers = async () => {
-    try {
-      setLoading(true);
-      const res = await api.get('/vouchers', {
-        params: { type: typeFilter, status: statusFilter }
-      });
-      if (res.data.success) {
-        setVouchers(res.data.data.vouchers);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { rows: vouchers, controls, loading, isError, refetch: fetchVouchers } =
+    useRegisterPage(user, '/vouchers', 'vouchers', { type: typeFilter, status: statusFilter });
+  const detailPage = usePagination(selectedVoucher?.items, selectedVoucher?._id);
 
   const fetchNomenclatureItems = async () => {
     try {
-      const res = await api.get('/items');
-      if (res.data.success) {
-        setItemsList(res.data.data.items);
-      }
+      setItemsList(await fetchAllItems());
     } catch (err) {
       console.error(err);
     }
   };
 
   useEffect(() => {
-    fetchVouchers();
     fetchNomenclatureItems();
-  }, [typeFilter, statusFilter]);
+  }, []);
 
   // Handle redirects from Dashboard quick actions
   useEffect(() => {
@@ -97,7 +83,10 @@ const Vouchers = () => {
     setFormOpen(true);
   };
 
+  const formPage = usePagination(formItems, formOpen);
+
   const handleAddRow = () => {
+    formPage.showRow(formItems.length);
     setFormItems([...formItems, { item: '', qty: 1, remarks: '' }]);
   };
 
@@ -122,7 +111,9 @@ const Vouchers = () => {
       return;
     }
 
-    if (formItems.some(i => !i.item || i.qty < 1)) {
+    const invalidRow = formItems.findIndex(i => !i.item || i.qty < 1);
+    if (invalidRow !== -1) {
+      formPage.showRow(invalidRow);
       setFormError('Please select items and specify valid quantities.');
       return;
     }
@@ -183,16 +174,16 @@ const Vouchers = () => {
       initial={{ opacity: 0, y: 15 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4 }}
-      className="container-fluid py-2"
+      className="container-fluid py-2 register-page"
     >
       {/* Header section */}
       <div className="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-3 no-print">
         <div>
-          <h1 className="page-title gradient-text mb-1">Stores Vouchers Register</h1>
-          <p className="page-subtitle mb-0">Track internal Receipts (incoming) and Issues (outgoing) items logs</p>
+          <h1 className="dashboard-title">Stores Vouchers Register</h1>
+          <p className="dashboard-subtitle">Track internal Receipts (incoming) and Issues (outgoing) items logs</p>
         </div>
         {!isMaster && (
-          <div className="d-flex gap-2">
+          <div className="d-flex flex-wrap gap-2">
             <button onClick={() => handleOpenCreate('receipt')} className="btn btn-primary-farm">
               <Plus size={16} /> New Receipt Voucher
             </button>
@@ -207,17 +198,17 @@ const Vouchers = () => {
       <div className="row g-4 no-print">
         <div className="col-12">
           <div className="card-farm p-3 d-flex gap-3 align-items-center flex-wrap">
-            <div className="d-flex align-items-center gap-2">
-              <span className="text-muted" style={{ fontSize: '13px', fontWeight: 600 }}>Type:</span>
-              <select className="form-select py-1.5 px-3" style={{ width: '130px' }} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+            <div className="d-flex align-items-center gap-2 register-filter">
+              <span className="text-muted">Type:</span>
+              <select className="form-select py-1.5 ps-3" style={{ width: '10em' }} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
                 <option value="">All</option>
                 <option value="receipt">Receipt (RV)</option>
                 <option value="issue">Issue (IV)</option>
               </select>
             </div>
-            <div className="d-flex align-items-center gap-2">
-              <span className="text-muted" style={{ fontSize: '13px', fontWeight: 600 }}>Status:</span>
-              <select className="form-select py-1.5 px-3" style={{ width: '130px' }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <div className="d-flex align-items-center gap-2 register-filter">
+              <span className="text-muted">Status:</span>
+              <select className="form-select py-1.5 ps-3" style={{ width: '10em' }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
                 <option value="">All</option>
                 <option value="pending">Pending</option>
                 <option value="approved">Approved</option>
@@ -230,16 +221,14 @@ const Vouchers = () => {
         <div className="col-12">
           <div className="card-farm glass-panel p-4">
             {loading ? (
-              <div className="d-flex justify-content-center py-5">
-                <div className="spinner-border text-success" role="status">
-                  <span className="visually-hidden">Loading vouchers...</span>
-                </div>
-              </div>
+              <TableLoadingSkeleton columns={7} />
+            ) : isError ? (
+              <button className="btn btn-outline-danger" onClick={() => fetchVouchers()}>Could not load records. Retry</button>
             ) : vouchers.length === 0 ? (
               <p className="text-center py-4 text-muted mb-0">No vouchers matching search filters.</p>
             ) : (
               <div className="table-responsive-farm">
-                <table className="table table-hover glass-table align-middle mb-0">
+                <table className="table table-hover glass-table register-records align-middle mb-0">
                   <thead>
                     <tr>
                       <th>Voucher No</th>
@@ -254,25 +243,25 @@ const Vouchers = () => {
                   <tbody>
                     {vouchers.map((v) => (
                       <tr key={v._id}>
-                        <td><span className="fw-bold text-success">{v.voucherNo}</span></td>
-                        <td>
+                        <td className="record-id"><span className="fw-bold text-success">{v.voucherNo}</span></td>
+                        <td data-label="Type">
                           {v.type === 'receipt' ? (
                             <span className="text-success fw-semibold d-flex align-items-center"><ArrowDownLeft size={14} className="me-1" /> Receipt</span>
                           ) : (
                             <span className="text-danger fw-semibold d-flex align-items-center"><ArrowUpRight size={14} className="me-1" /> Issue</span>
                           )}
                         </td>
-                        <td>{v.origin}</td>
-                        <td>{v.destination}</td>
-                        <td>{new Date(v.date).toLocaleDateString('en-IN')}</td>
-                        <td>
+                        <td data-label="Origin">{v.origin}</td>
+                        <td data-label="Destination">{v.destination}</td>
+                        <td data-label="Date">{new Date(v.date).toLocaleDateString('en-IN')}</td>
+                        <td className="record-status">
                           <span className={`badge bg-${v.status === 'approved' ? 'success' : v.status === 'rejected' ? 'danger' : 'warning'} text-${v.status === 'pending' ? 'dark' : 'white'} py-1.5 px-2.5 rounded-pill`}>
                             {v.status.toUpperCase()}
                           </span>
                         </td>
-                        <td className="text-end">
-                          <button onClick={() => handleOpenVoucher(v._id)} className="btn btn-outline-success btn-sm rounded-3">
-                            Open Details
+                        <td className="record-action text-end">
+                          <button onClick={() => handleOpenVoucher(v._id)} className="btn btn-sm register-detail-action">
+                            Open Details <ArrowRight size={14} aria-hidden="true" />
                           </button>
                         </td>
                       </tr>
@@ -281,6 +270,7 @@ const Vouchers = () => {
                 </table>
               </div>
             )}
+            {controls}
           </div>
         </div>
       </div>
@@ -291,10 +281,10 @@ const Vouchers = () => {
           <div className="bulk-add-overlay" style={{ background: 'var(--bg-cream)' }}>
             <div className="bulk-add-header">
               <div>
-                <h3 className="fw-bold mb-0 text-success" style={{ fontSize: '20px' }}>
+                <h3 className="mb-0 text-success">
                   Compile {voucherType.toUpperCase()} Voucher Record
                 </h3>
-                <p className="text-muted mb-0" style={{ fontSize: '12px' }}>Fill voucher header and add nomenclature line items</p>
+                <p className="text-muted mb-0">Fill voucher header and add nomenclature line items</p>
               </div>
               <button onClick={() => setFormOpen(false)} className="btn btn-outline-secondary rounded-pill p-2"><X size={18} /></button>
             </div>
@@ -302,25 +292,25 @@ const Vouchers = () => {
             <div className="bulk-add-content container py-4">
               <form onSubmit={handleSubmitVoucher} className="d-flex flex-column gap-4">
                 {formError && (
-                  <div className="alert alert-danger py-2.5 px-3 rounded-4" style={{ fontSize: '13px' }}>
+                  <div className="alert alert-danger py-2.5 px-3 rounded-4">
                     {formError}
                   </div>
                 )}
 
                 {/* Header Inputs */}
                 <div className="card-farm p-4 d-flex flex-column gap-3">
-                  <h4 className="fw-bold mb-0 text-success" style={{ fontSize: '15px' }}>Header Information</h4>
+                  <h4 className="mb-0 text-success">Header Information</h4>
                   <div className="row g-3">
                     <div className="col-md-3">
-                      <label className="form-label fw-semibold" style={{ fontSize: '13px' }}>Voucher Number</label>
+                      <label className="form-label">Voucher Number</label>
                       <input type="text" className="form-control" required value={voucherNo} onChange={(e) => setVoucherNo(e.target.value)} />
                     </div>
                     <div className="col-md-3">
-                      <label className="form-label fw-semibold" style={{ fontSize: '13px' }}>Voucher Date</label>
+                      <label className="form-label">Voucher Date</label>
                       <input type="date" className="form-control" required value={date} onChange={(e) => setDate(e.target.value)} />
                     </div>
                     <div className="col-md-3">
-                      <label className="form-label fw-semibold" style={{ fontSize: '13px' }}>Source (Origin)</label>
+                      <label className="form-label">Source (Origin)</label>
                       <input
                         type="text"
                         className="form-control"
@@ -332,7 +322,7 @@ const Vouchers = () => {
                       />
                     </div>
                     <div className="col-md-3">
-                      <label className="form-label fw-semibold" style={{ fontSize: '13px' }}>Consignee (Destination)</label>
+                      <label className="form-label">Consignee (Destination)</label>
                       <input
                         type="text"
                         className="form-control"
@@ -348,14 +338,14 @@ const Vouchers = () => {
 
                 {/* Items table */}
                 <div className="card-farm p-4">
-                  <div className="d-flex justify-content-between align-items-center mb-3">
-                    <h4 className="fw-bold mb-0 text-success" style={{ fontSize: '15px' }}>Voucher Serials (Line Items)</h4>
-                    <button type="button" onClick={handleAddRow} className="btn btn-outline-success btn-sm rounded-3">
+                  <div className="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+                    <h4 className="mb-0 text-success">Line Items</h4>
+                    <button type="button" onClick={handleAddRow} className="btn btn-outline-success btn-sm rounded-3 d-inline-flex align-items-center text-nowrap flex-shrink-0">
                       <Plus size={14} className="me-1" /> Add Row
                     </button>
                   </div>
 
-                  <div className="table-responsive-farm border rounded-3 overflow-hidden">
+                  <div className="table-responsive-farm border rounded-3">
                     <table className="table mb-0 align-middle">
                       <thead className="table-light">
                         <tr>
@@ -367,61 +357,65 @@ const Vouchers = () => {
                         </tr>
                       </thead>
                       <tbody>
-                        {formItems.map((formItem, idx) => (
-                          <tr key={idx}>
-                            <td className="text-center font-bold text-muted">{idx + 1}</td>
-                            <td>
-                              <select
-                                className="form-select"
-                                required
-                                value={formItem.item}
-                                onChange={(e) => handleItemChange(idx, 'item', e.target.value)}
-                              >
-                                <option value="">-- Choose Item Catalog --</option>
-                                {itemsList.map(item => (
-                                  <option key={item._id} value={item._id}>
-                                    {item.nomenclature} ({item.unitOfIssue}) - Folio: {item.ledgerFolio}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                            <td>
-                              <input
-                                type="number"
-                                className="form-control text-center"
-                                required
-                                min="1"
-                                value={formItem.qty}
-                                onChange={(e) => handleItemChange(idx, 'qty', e.target.value)}
-                              />
-                            </td>
-                            <td>
-                              <input
-                                type="text"
-                                className="form-control"
-                                placeholder="Store condition / specifications..."
-                                value={formItem.remarks}
-                                onChange={(e) => handleItemChange(idx, 'remarks', e.target.value)}
-                              />
-                            </td>
-                            <td className="text-center">
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveRow(idx)}
-                                className="btn btn-outline-danger btn-sm border-0"
-                                disabled={formItems.length === 1}
-                              >
-                                <Trash2 size={16} />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
+                        {formPage.rows.map((formItem, index) => {
+                          const idx = formPage.offset + index;
+                          return (
+                            <tr key={idx}>
+                              <td className="text-center font-bold text-muted">{idx + 1}</td>
+                              <td>
+                                <select
+                                  className="form-select"
+                                  required
+                                  value={formItem.item}
+                                  onChange={(e) => handleItemChange(idx, 'item', e.target.value)}
+                                >
+                                  <option value="">-- Choose Item Catalog --</option>
+                                  {itemsList.map(item => (
+                                    <option key={item._id} value={item._id}>
+                                      {item.nomenclature} ({item.unitOfIssue}) - Folio: {item.ledgerFolio}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td>
+                                <input
+                                  type="number"
+                                  className="form-control text-center"
+                                  required
+                                  min="1"
+                                  value={formItem.qty}
+                                  onChange={(e) => handleItemChange(idx, 'qty', e.target.value)}
+                                />
+                              </td>
+                              <td>
+                                <input
+                                  type="text"
+                                  className="form-control"
+                                  placeholder="Store condition / specifications..."
+                                  value={formItem.remarks}
+                                  onChange={(e) => handleItemChange(idx, 'remarks', e.target.value)}
+                                />
+                              </td>
+                              <td className="text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveRow(idx)}
+                                  className="btn btn-outline-danger btn-sm border-0"
+                                  disabled={formItems.length === 1}
+                                >
+                                  <Trash2 size={16} />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
+                  {formPage.controls}
                 </div>
 
-                <div className="d-flex justify-content-end gap-2 mb-5">
+                <div className="d-flex flex-wrap justify-content-end gap-2 mb-5">
                   <button type="button" onClick={() => setFormOpen(false)} className="btn btn-outline-secondary px-4 py-2 rounded-3">Cancel</button>
                   <button type="submit" className="btn btn-primary-farm px-5 py-2">Submit for Approval</button>
                 </div>
@@ -440,7 +434,7 @@ const Vouchers = () => {
                 initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.95 }}
-                className="modal-content card-farm p-4 border-0 text-start overflow-hidden position-relative"
+                className="modal-content card-farm p-4 border-0 text-start position-relative"
                 style={{ background: 'var(--bg-card)', maxHeight: '90vh', overflowY: 'auto' }}
               >
                 {/* Print layout headers (Hidden in standard UI, visible in print) */}
@@ -452,7 +446,7 @@ const Vouchers = () => {
                 </div>
 
                 <div className="d-flex justify-content-between align-items-center mb-3 no-print">
-                  <h3 className="fw-bold mb-0 text-success" style={{ fontSize: '20px' }}>
+                  <h3 className="mb-0 text-success">
                     Voucher Detail Sheet
                   </h3>
                   <button onClick={() => setSelectedVoucher(null)} className="btn btn-link text-muted p-0"><X size={20} /></button>
@@ -462,37 +456,37 @@ const Vouchers = () => {
                 <div className="border rounded-4 p-3 mb-4 bg-light-subtle">
                   <div className="row g-3">
                     <div className="col-sm-6">
-                      <div className="text-muted" style={{ fontSize: '11px', textTransform: 'uppercase', fontWeight: 600 }}>Voucher No.</div>
-                      <div className="fw-bold text-success fs-5">{selectedVoucher.voucherNo}</div>
+                      <div className="text-muted" style={{ textTransform: 'uppercase', fontWeight: 600 }}>Voucher No.</div>
+                      <div className="fw-bold text-success">{selectedVoucher.voucherNo}</div>
                     </div>
                     <div className="col-sm-6 text-sm-end">
-                      <div className="text-muted" style={{ fontSize: '11px', textTransform: 'uppercase', fontWeight: 600 }}>Transaction Type</div>
-                      <div className="fw-bold fs-5 text-capitalize" style={{ color: selectedVoucher.type === 'receipt' ? 'var(--primary-green-light)' : 'var(--accent-orange)' }}>
+                      <div className="text-muted" style={{ textTransform: 'uppercase', fontWeight: 600 }}>Transaction Type</div>
+                      <div className="fw-bold text-capitalize" style={{ color: selectedVoucher.type === 'receipt' ? 'var(--text-green)' : 'var(--text-warning)' }}>
                         {selectedVoucher.type} (Voucher)
                       </div>
                     </div>
                     <div className="col-md-3 col-sm-6">
-                      <div className="text-muted" style={{ fontSize: '11px', fontWeight: 600 }}>Voucher Date</div>
+                      <div className="text-muted">Voucher Date</div>
                       <div className="fw-semibold">{new Date(selectedVoucher.date).toLocaleDateString('en-IN')}</div>
                     </div>
                     <div className="col-md-3 col-sm-6">
-                      <div className="text-muted" style={{ fontSize: '11px', fontWeight: 600 }}>Origin / Vendor</div>
+                      <div className="text-muted">Origin / Vendor</div>
                       <div className="fw-semibold">{selectedVoucher.origin}</div>
                     </div>
                     <div className="col-md-3 col-sm-6">
-                      <div className="text-muted" style={{ fontSize: '11px', fontWeight: 600 }}>Consignee (Destination)</div>
+                      <div className="text-muted">Consignee (Destination)</div>
                       <div className="fw-semibold">{selectedVoucher.destination}</div>
                     </div>
                     <div className="col-md-3 col-sm-6">
-                      <div className="text-muted" style={{ fontSize: '11px', fontWeight: 600 }}>Log Status</div>
+                      <div className="text-muted">Log Status</div>
                       <div className="fw-semibold text-capitalize">{selectedVoucher.status}</div>
                     </div>
                   </div>
                 </div>
 
                 {/* Items List Table */}
-                <h4 className="fw-bold text-success mb-2" style={{ fontSize: '15px' }}>Material Nomenclature Listing</h4>
-                <div className="border rounded-3 overflow-hidden mb-4">
+                <h4 className="text-success mb-2">Material Nomenclature Listing</h4>
+                <div className="table-responsive-farm border rounded-3 mb-4">
                   <table className="table align-middle mb-0">
                     <thead className="table-light">
                       <tr>
@@ -505,34 +499,35 @@ const Vouchers = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {selectedVoucher.items.map((it, idx) => (
+                      {detailPage.rows.map((it, idx) => (
                         <tr key={idx}>
-                          <td className="text-center text-muted font-semibold">{idx + 1}</td>
+                          <td className="text-center text-muted font-semibold">{detailPage.offset + idx + 1}</td>
                           <td><span className="font-mono text-success fw-semibold">{it.item?.ledgerFolio}</span></td>
                           <td><span className="fw-semibold">{it.item?.nomenclature}</span></td>
                           <td className="text-center">{it.item?.unitOfIssue}</td>
                           <td className="text-center fw-bold">{it.qty}</td>
-                          <td className="text-muted" style={{ fontSize: '13px' }}>{it.remarks || '-'}</td>
+                          <td className="text-muted">{it.remarks || '-'}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
+                {detailPage.controls}
 
                 {/* Sign-offs (Print Layout only) */}
                 <div className="print-signatures-block d-none mt-5">
                   <div className="d-flex justify-content-between" style={{ marginTop: '60px' }}>
                     <div className="text-center" style={{ width: '220px', borderTop: '1px solid #222', paddingTop: '8px' }}>
                       <div className="fw-bold text-capitalize">{selectedVoucher.submittedBy?.designation || 'OIC Stores'}</div>
-                      <div className="text-muted" style={{ fontSize: '12px' }}>{selectedVoucher.submittedBy?.firstName} {selectedVoucher.submittedBy?.lastName}</div>
-                      <div className="text-muted font-mono" style={{ fontSize: '11px' }}>{selectedVoucher.submittedBy?.serviceNumber || 'IC-XXXXX'}</div>
+                      <div className="text-muted">{selectedVoucher.submittedBy?.firstName} {selectedVoucher.submittedBy?.lastName}</div>
+                      <div className="text-muted font-mono">{selectedVoucher.submittedBy?.serviceNumber || 'IC-XXXXX'}</div>
                     </div>
 
                     {selectedVoucher.approvedBy && (
                       <div className="text-center" style={{ width: '220px', borderTop: '1px solid #222', paddingTop: '8px' }}>
                         <div className="fw-bold">HQ Approving Officer</div>
-                        <div className="text-muted" style={{ fontSize: '12px' }}>{selectedVoucher.approvedBy?.firstName} {selectedVoucher.approvedBy?.lastName}</div>
-                        <div className="text-muted font-mono" style={{ fontSize: '11px' }}>{selectedVoucher.approvedBy?.serviceNumber || 'IC-XXXXX'}</div>
+                        <div className="text-muted">{selectedVoucher.approvedBy?.firstName} {selectedVoucher.approvedBy?.lastName}</div>
+                        <div className="text-muted font-mono">{selectedVoucher.approvedBy?.serviceNumber || 'IC-XXXXX'}</div>
                       </div>
                     )}
                   </div>
@@ -544,7 +539,7 @@ const Vouchers = () => {
                     <Printer size={16} /> Print Voucher Form
                   </button>
 
-                  <div className="d-flex gap-2">
+                  <div className="d-flex flex-wrap gap-2">
                     {selectedVoucher.status === 'pending' && isMaster && (
                       <>
                         <button onClick={() => handleReject(selectedVoucher._id)} className="btn btn-danger rounded-3 d-flex align-items-center gap-1">

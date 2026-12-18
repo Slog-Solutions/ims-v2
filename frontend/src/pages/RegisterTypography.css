@@ -1,0 +1,204 @@
+/* Screen typography only. Keep the voucher print layout independent. */
+@media screen {
+  .register-page {
+    font-family: var(--font-body);
+    font-size: var(--dashboard-body-size);
+    line-height: var(--dashboard-body-line-height);
+    overflow-wrap: anywhere;
+  }
+
+  .register-page :is(h3, h4) {
+    font-family: var(--font-heading);
+    font-size: var(--dashboard-section-title-size);
+    font-weight: var(--dashboard-section-title-weight);
+    line-height: var(--dashboard-section-title-line-height);
+  }
+
+  .register-page :is(.form-label, .register-filter > span) {
+    font-size: var(--dashboard-card-label-size);
+    font-weight: var(--dashboard-card-label-weight);
+    line-height: var(--dashboard-card-label-line-height);
+  }
+
+  .register-page :is(.modal, .bulk-add-header) .text-muted:not(td, .btn),
+  .register-page .alert {
+    font-size: var(--dashboard-helper-size);
+    line-height: var(--dashboard-helper-line-height);
+  }
+
+  .register-page .btn {
+    font-size: var(--dashboard-button-size);
+    font-weight: var(--dashboard-button-weight);
+    line-height: var(--dashboard-button-line-height);
+    max-width: 100%;
+    overflow-wrap: normal;
+  }
+
+  .register-page .form-control {
+    font-size: var(--dashboard-input-size);
+    line-height: var(--dashboard-input-line-height);
+  }
+
+  .register-page .form-select {
+    font-size: var(--dashboard-control-size);
+    line-height: var(--dashboard-control-line-height);
+    padding-right: 2.5rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .register-page .register-filter {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .register-page .table thead th {
+    font-family: var(--font-heading);
+    font-size: var(--glass-table-heading-size);
+    line-height: var(--dashboard-table-heading-line-height);
+  }
+
+  /* Match the Dashboard override of the shared glass table. */
+  .register-page .table td {
+    font-size: var(--dashboard-table-cell-size) !important;
+    line-height: var(--dashboard-table-cell-line-height);
+  }
+
+  .register-page .badge {
+    font-size: var(--dashboard-badge-size);
+    font-weight: var(--dashboard-badge-weight);
+    line-height: var(--dashboard-badge-line-height);
+  }
+}
+
+@media screen and (max-width: 740px) {
+  .register-page .table thead th {
+    font-size: var(--dashboard-table-heading-size) !important;
+  }
+}
+
+.report-switch {
+  display: inline-flex;
+  max-width: 100%;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+}
+
+.report-switch button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 9px 14px;
+  background: transparent;
+  color: var(--text-dark);
+  border: 0;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: var(--dashboard-button-size);
+  line-height: 1.35;
+}
+
+.report-switch button:hover { background: var(--data-row-hover); }
+.report-switch button[aria-pressed="true"] { background: #096741; color: white; }
+.report-switch svg { flex: none; }
+@media (max-width: 480px) {
+  .report-switch { display: grid; grid-template-columns: 1fr 1.3fr; }
+  .report-switch button { padding: 8px; }
+}
+
+@media screen {
+  .register-page .register-detail-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 5px 11px;
+    border-radius: 8px;
+    --bs-btn-color: var(--text-green);
+    --bs-btn-bg: var(--dashboard-action-tint);
+    --bs-btn-border-color: transparent;
+    --bs-btn-hover-color: white;
+    --bs-btn-hover-bg: #096741;
+    --bs-btn-active-color: white;
+    --bs-btn-active-bg: #084d32;
+  }
+}
+
+@media screen and (min-width: 901px) {
+  .register-records .record-action { width: 1%; }
+  .register-records td[data-label]:not([data-label="Date"], [data-label="Type"]) {
+    white-space: normal;
+    overflow-wrap: break-word;
+    min-width: 7rem;
+  }
+  .register-records td svg { flex-shrink: 0; }
+}
+
+@media screen and (max-width: 900px) {
+  .register-page .register-records,
+  .register-records tbody {
+    display: block;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .register-records thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .register-records tbody tr {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 14px 4px;
+  }
+
+  .register-records tbody tr:first-child { padding-top: 4px; }
+  .register-records tbody tr:last-child { padding-bottom: 4px; border-bottom: none !important; }
+
+  .register-page .register-records tbody tr td {
+    width: 100%;
+    padding: 0;
+    border: 0 !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .register-page .register-records tbody tr :is(.record-id, .record-status) {
+    width: auto;
+    order: -1;
+  }
+
+  .register-records .record-status { margin-left: auto; }
+  .register-records td[data-label] {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    text-align: right;
+    gap: 12px;
+  }
+
+  .register-records td[data-label]::before {
+    content: attr(data-label);
+    color: var(--text-muted);
+    font-size: var(--dashboard-helper-size);
+    text-align: left;
+    flex: none;
+  }
+
+  .register-records .register-detail-action {
+    width: 100%;
+    min-height: 40px;
+    margin-top: 4px;
+  }
+}
