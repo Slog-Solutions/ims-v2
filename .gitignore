@@ -37,6 +37,7 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 backend/logs/
+backend/uploads/items/
 
 # Coverage and testing
 coverage/

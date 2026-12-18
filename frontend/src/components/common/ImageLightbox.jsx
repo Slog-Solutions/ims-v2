@@ -116,7 +116,7 @@ const ImageLightbox = ({
               <h3
                 style={{
                   color: '#fff',
-                  fontSize: 16,
+                  fontSize: 'var(--fs-h3)',
                   fontWeight: 700,
                   margin: 0,
                   overflow: 'hidden',
@@ -129,7 +129,7 @@ const ImageLightbox = ({
               {subtitle && (
                 <span
                   style={{
-                    fontSize: 11,
+                    fontSize: 'var(--fs-xs)',
                     fontFamily: 'monospace',
                     padding: '2px 8px',
                     borderRadius: 6,
@@ -141,7 +141,7 @@ const ImageLightbox = ({
                 </span>
               )}
             </div>
-            <div style={{ fontSize: 12, color: 'rgba(255, 255, 255, 0.6)', marginTop: 3 }}>
+            <div style={{ fontSize: 'var(--fs-xs)', color: 'rgba(255, 255, 255, 0.6)', marginTop: 3 }}>
               Viewing photo <strong style={{ color: '#22c55e' }}>{currentIndex + 1}</strong> of{' '}
               <strong style={{ color: '#fff' }}>{total}</strong>
             </div>
@@ -402,7 +402,7 @@ const ImageLightbox = ({
                       right: 3,
                       background: isActive ? '#22c55e' : 'rgba(0,0,0,0.7)',
                       color: '#fff',
-                      fontSize: 9,
+                      fontSize: 'var(--fs-xs)',
                       fontWeight: 700,
                       padding: '1px 5px',
                       borderRadius: 4,

@@ -1,9 +1,9 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { BrowserRouter } from 'react-router-dom';
 import { Provider, useDispatch } from 'react-redux';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { store } from './store/index.js';
-import { loadCurrentUser } from './store/slices/authSlice.js';
+import { clearAuth, loadCurrentUser } from './store/slices/authSlice.js';
 import { ThemeProvider } from './context/ThemeContext.jsx';
 import { SocketProvider } from './context/SocketContext.jsx';
 import AppRoutes from './routes/AppRoutes.jsx';
@@ -18,9 +18,14 @@ const SessionLoader = ({ children }) => {
   const dispatch = useDispatch();
 
   useEffect(() => {
+    const handleAuthLogout = () => dispatch(clearAuth());
+    window.addEventListener('auth:logout', handleAuthLogout);
+
     if (localStorage.getItem('accessToken')) {
       dispatch(loadCurrentUser());
     }
+
+    return () => window.removeEventListener('auth:logout', handleAuthLogout);
   }, [dispatch]);
 
   return children;

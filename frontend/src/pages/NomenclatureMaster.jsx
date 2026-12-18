@@ -1,153 +1,32 @@
-import React, { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { useRegisterPage } from '../components/common/usePagination.jsx';
+import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import InventoryEmptyState from './InventoryEmptyState.jsx';
+import useItemEditor from './useItemEditor.jsx';
 import { useSelector } from 'react-redux';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Search, Plus, Edit2, Trash2, Shield, X, Package, ImagePlus, Camera } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { Search, Plus, Edit2, Trash2, Package } from 'lucide-react';
 import api from '../api/api.js';
-import { ITEM_UNITS } from '../utils/constants.js';
 import ImageLightbox from '../components/common/ImageLightbox.jsx';
 
 const NomenclatureMaster = () => {
   const { user } = useSelector((state) => state.auth);
   const isMaster = user?.role === 'master';
 
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editingItem, setEditingItem] = useState(null);
   const [galleryItem, setGalleryItem] = useState(null);
   const [galleryIndex, setGalleryIndex] = useState(0);
 
-  // Form fields
-  const [nomenclature, setNomenclature] = useState('');
-  const [unitOfIssue, setUnitOfIssue] = useState('Nos');
-  const [ledgerFolio, setLedgerFolio] = useState('');
-  const [description, setDescription] = useState('');
-  const [minStockLevel, setMinStockLevel] = useState(0);
-  const [formError, setFormError] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  // Multi-image state: arrays of { file, preview } for new files + existing URLs from DB
-  const [imageFiles, setImageFiles] = useState([]);     // new File objects to upload
-  const [imagePreviews, setImagePreviews] = useState([]); // { src, isExisting, publicId? }
-  const IMAGE_LIMIT = 5;
+  const client = useQueryClient();
+  const { rows: items, controls, loading, isError, refetch } = useRegisterPage(user, '/items', 'items', { search });
 
-  const fetchItems = async () => {
-    try {
-      setLoading(true);
-      const res = await api.get('/items', { params: { search } });
-      if (res.data.success) {
-        setItems(res.data.data.items);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
+  const fetchItems = () => {
+    client.invalidateQueries({ queryKey: ['catalog-items'] });
+    client.invalidateQueries({ queryKey: ['catalog-stock'] });
+    refetch();
   };
 
-  useEffect(() => {
-    fetchItems();
-  }, [search]);
-
-  const handleOpenAdd = () => {
-    setEditingItem(null);
-    setNomenclature('');
-    setUnitOfIssue('Nos');
-    setLedgerFolio('');
-    setDescription('');
-    setMinStockLevel(0);
-    setFormError('');
-    setImageFiles([]);
-    setImagePreviews([]);
-    setModalOpen(true);
-  };
-
-  const handleOpenEdit = (item) => {
-    setEditingItem(item);
-    setNomenclature(item.nomenclature);
-    setUnitOfIssue(item.unitOfIssue);
-    setLedgerFolio(item.ledgerFolio);
-    setDescription(item.description || '');
-    setMinStockLevel(item.minStockLevel || 0);
-    setFormError('');
-    setImageFiles([]);
-    // Populate existing images from DB
-    setImagePreviews(
-      (item.images || []).map((img) => ({ src: img.url, isExisting: true, publicId: img.publicId }))
-    );
-    setModalOpen(true);
-  };
-
-  const addImageFiles = (newFiles) => {
-    const valid = Array.from(newFiles).filter((f) => f.type.startsWith('image/'));
-    const remaining = IMAGE_LIMIT - imagePreviews.length;
-    if (remaining <= 0) return;
-    const toAdd = valid.slice(0, remaining);
-    setImageFiles((prev) => [...prev, ...toAdd]);
-    setImagePreviews((prev) => [
-      ...prev,
-      ...toAdd.map((f) => ({ src: URL.createObjectURL(f), isExisting: false, publicId: null })),
-    ]);
-  };
-
-  const handleImageChange = (e) => {
-    if (e.target.files) addImageFiles(e.target.files);
-    // reset so same file can be picked again
-    e.target.value = '';
-  };
-
-  const handleRemoveImage = (index) => {
-    const preview = imagePreviews[index];
-    if (!preview.isExisting) {
-      // Count how many new files precede this index
-      const newFilesBefore = imagePreviews.slice(0, index).filter((p) => !p.isExisting).length;
-      setImageFiles((prev) => prev.filter((_, i) => i !== newFilesBefore));
-    }
-    setImagePreviews((prev) => prev.filter((_, i) => i !== index));
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setFormError('');
-    setSubmitting(true);
-
-    const formData = new FormData();
-    formData.append('nomenclature', nomenclature);
-    formData.append('unitOfIssue', unitOfIssue);
-    formData.append('ledgerFolio', ledgerFolio);
-    formData.append('description', description);
-    formData.append('minStockLevel', Number(minStockLevel));
-
-    // Append each new image file under the 'images' key
-    imageFiles.forEach((file) => formData.append('images', file));
-
-    // When editing, tell backend which existing images were removed
-    if (editingItem) {
-      const originalPublicIds = (editingItem.images || []).map((img) => img.publicId);
-      const keptPublicIds = imagePreviews.filter((p) => p.isExisting).map((p) => p.publicId);
-      const removed = originalPublicIds.filter((pid) => !keptPublicIds.includes(pid));
-      removed.forEach((pid) => formData.append('removeImageIds', pid));
-    }
-
-    try {
-      if (editingItem) {
-        const res = await api.put(`/items/${editingItem._id}`, formData, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        });
-        if (res.data.success) { setModalOpen(false); fetchItems(); }
-      } else {
-        const res = await api.post('/items', formData, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        });
-        if (res.data.success) { setModalOpen(false); fetchItems(); }
-      }
-    } catch (err) {
-      setFormError(err.response?.data?.message || 'Failed to submit nomenclature item');
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const { editor, handleOpenAdd, handleOpenEdit } = useItemEditor(fetchItems);
 
   const handleDelete = async (itemId) => {
     if (!window.confirm('Are you sure you want to delete this Nomenclature Item?')) return;
@@ -209,6 +88,14 @@ const NomenclatureMaster = () => {
               </div>
             ))}
           </div>
+        ) : items.length === 0 ? (
+          <InventoryEmptyState
+            search={search}
+            error={isError ? 'The item list could not be loaded. Please try again.' : null}
+            onClear={() => setSearch('')}
+            onAdd={isMaster ? handleOpenAdd : null}
+            onRetry={() => refetch()}
+          />
         ) : (
           <div className="table-responsive-farm">
             <table className="table table-hover glass-table align-middle mb-0">
@@ -224,15 +111,7 @@ const NomenclatureMaster = () => {
                 </tr>
               </thead>
               <tbody>
-                {items.length === 0 ? (
-                  <tr>
-                    <td colSpan={isMaster ? 6 : 5} className="text-center py-5 text-muted">
-                      <Package size={36} className="mx-auto mb-2 opacity-50" />
-                      <div>No nomenclature items found.</div>
-                    </td>
-                  </tr>
-                ) : (
-                  items.map((item) => (
+                {items.map((item) => (
                     <tr key={item._id} className="table-row-interactive">
                       <td>
                         {(item.images && item.images.length > 0) ? (
@@ -269,7 +148,7 @@ const NomenclatureMaster = () => {
                                   background: 'var(--primary-green-subtle)',
                                   border: '2px solid var(--border-color)',
                                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                  fontSize: 11, fontWeight: 700, color: 'var(--primary-green)',
+                                  fontSize: 'var(--fs-xs)', fontWeight: 700, color: 'var(--primary-green)',
                                   transition: 'background 0.18s',
                                 }}
                                 onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(34, 197, 94, 0.25)')}
@@ -320,335 +199,15 @@ const NomenclatureMaster = () => {
                         </td>
                       )}
                     </tr>
-                  ))
-                )}
+                ))}
               </tbody>
             </table>
           </div>
         )}
+        {controls}
       </div>
 
-      {/* Nomenclature Modal — rendered via portal onto document.body so that
-          position:fixed isn't scoped inside the page motion.div transform */}
-      {createPortal(
-        <AnimatePresence>
-          {modalOpen && (
-          /* ── Backdrop: position:fixed covers everything, flex centres the card ── */
-          <div
-            tabIndex="-1"
-            onClick={(e) => { if (e.target === e.currentTarget) setModalOpen(false); }}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              zIndex: 1055,
-              background: 'rgba(0,0,0,0.55)',
-              backdropFilter: 'blur(6px)',
-              WebkitBackdropFilter: 'blur(6px)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '1rem',
-            }}
-          >
-            {/* ── Card ── */}
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 16 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 16 }}
-              transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-              style={{
-                width: '100%',
-                maxWidth: '560px',
-                maxHeight: 'calc(100dvh - 2rem)',
-                background: 'var(--bg-card)',
-                borderRadius: 'var(--radius-lg, 16px)',
-                boxShadow: '0 24px 64px rgba(0,0,0,0.35)',
-                border: '1px solid var(--border-color)',
-                display: 'flex',
-                flexDirection: 'column',
-                overflow: 'hidden',
-              }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* ── Sticky header ── */}
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  padding: '20px 24px 16px',
-                  borderBottom: '1px solid var(--border-color)',
-                  flexShrink: 0,
-                }}
-              >
-                <h3 className="fw-bold mb-0 text-success" style={{ fontSize: 'var(--fs-h3)' }}>
-                  {editingItem ? 'Edit Nomenclature Item' : 'New Nomenclature Catalog Entry'}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  style={{
-                    background: 'none', border: 'none', cursor: 'pointer',
-                    color: 'var(--text-muted)', padding: 6, borderRadius: 8,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  }}
-                >
-                  <X size={20} />
-                </button>
-              </div>
-
-              {/* ── Scrollable form body ── */}
-              <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px' }}>
-                <form id="nomenclature-form" onSubmit={handleSubmit} className="d-flex flex-column gap-3">
-                  {formError && (
-                    <div className="alert alert-danger py-2 px-3 rounded-3" style={{ fontSize: 'var(--fs-sm)' }}>
-                      {formError}
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="form-label fw-semibold" style={{ fontSize: 'var(--fs-sm)' }}>Nomenclature (Item Name)</label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      required
-                      placeholder="e.g. Sapper Shovel Mk.IV"
-                      value={nomenclature}
-                      onChange={(e) => setNomenclature(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="row g-3">
-                    <div className="col-md-6">
-                      <label className="form-label fw-semibold" style={{ fontSize: 'var(--fs-sm)' }}>Unit of Issue</label>
-                      <select
-                        className="form-select"
-                        value={unitOfIssue}
-                        onChange={(e) => setUnitOfIssue(e.target.value)}
-                      >
-                        {Object.values(ITEM_UNITS).map(unit => (
-                          <option key={unit} value={unit}>{unit}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="col-md-6">
-                      <label className="form-label fw-semibold" style={{ fontSize: 'var(--fs-sm)' }}>Ledger Folio No.</label>
-                      <input
-                        type="text"
-                        className="form-control"
-                        required
-                        placeholder="e.g. LF/ENG/102"
-                        value={ledgerFolio}
-                        onChange={(e) => setLedgerFolio(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="form-label fw-semibold" style={{ fontSize: 'var(--fs-sm)' }}>Min Stock Warning Level</label>
-                    <input
-                      type="number"
-                      className="form-control"
-                      min="0"
-                      value={minStockLevel}
-                      onChange={(e) => setMinStockLevel(e.target.value)}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="form-label fw-semibold" style={{ fontSize: 'var(--fs-sm)' }}>Description / Technical Specifications</label>
-                    <textarea
-                      className="form-control"
-                      rows="3"
-                      placeholder="Enter military hardware specifications or remarks..."
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                    />
-                  </div>
-
-                  {/* ── Multi-Image Upload Section ── */}
-                  <div>
-                    <label className="form-label fw-semibold" style={{ fontSize: 'var(--fs-sm)' }}>
-                      <Camera size={14} className="me-1" style={{ verticalAlign: 'text-top' }} />
-                      Product / Item Images
-                      <span className="text-muted fw-normal ms-1">
-                        (optional · {imagePreviews.length}/{IMAGE_LIMIT})
-                      </span>
-                    </label>
-
-                    {/* Thumbnail grid */}
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-
-                      {/* Existing + new image thumbnails */}
-                      {imagePreviews.map((preview, index) => (
-                        <div
-                          key={index}
-                          style={{
-                            position: 'relative',
-                            width: 86,
-                            height: 86,
-                            borderRadius: 10,
-                            overflow: 'hidden',
-                            border: preview.isExisting
-                              ? '2px solid var(--primary-green)'
-                              : '2px solid var(--border-color)',
-                            boxShadow: '0 2px 8px rgba(0,0,0,0.12)',
-                            flexShrink: 0,
-                          }}
-                        >
-                          <img
-                            src={preview.src}
-                            alt={`Image ${index + 1}`}
-                            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                          />
-                          {/* Remove button */}
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveImage(index)}
-                            style={{
-                              position: 'absolute', top: 4, right: 4,
-                              background: 'rgba(0,0,0,0.65)', border: 'none',
-                              borderRadius: '50%', width: 22, height: 22,
-                              display: 'flex', alignItems: 'center', justifyContent: 'center',
-                              cursor: 'pointer', color: '#fff',
-                              backdropFilter: 'blur(4px)',
-                              padding: 0,
-                            }}
-                            title="Remove"
-                          >
-                            <X size={12} />
-                          </button>
-                          {/* Index badge */}
-                          <div style={{
-                            position: 'absolute', bottom: 0, left: 0, right: 0,
-                            background: 'rgba(0,0,0,0.45)', color: '#fff',
-                            fontSize: 9, fontWeight: 700, textAlign: 'center',
-                            padding: '2px 0',
-                          }}>
-                            {preview.isExisting ? '✓ saved' : `new`}
-                          </div>
-                        </div>
-                      ))}
-
-                      {/* Add-more zone (shown if below limit) */}
-                      {imagePreviews.length < IMAGE_LIMIT && (
-                        <label
-                          htmlFor="item-images-upload"
-                          style={{
-                            width: 86, height: 86, borderRadius: 10,
-                            border: '2px dashed var(--border-color)',
-                            background: 'var(--bg-card)',
-                            display: 'flex', flexDirection: 'column',
-                            alignItems: 'center', justifyContent: 'center',
-                            gap: 4, cursor: 'pointer',
-                            transition: 'border-color 0.2s, background 0.2s',
-                            flexShrink: 0,
-                            textAlign: 'center',
-                          }}
-                          onDragOver={(e) => { e.preventDefault(); e.currentTarget.style.borderColor = '#22c55e'; }}
-                          onDragLeave={(e) => { e.currentTarget.style.borderColor = ''; }}
-                          onDrop={(e) => {
-                            e.preventDefault();
-                            e.currentTarget.style.borderColor = '';
-                            if (e.dataTransfer.files) addImageFiles(e.dataTransfer.files);
-                          }}
-                        >
-                          <div style={{
-                            width: 32, height: 32, borderRadius: '50%',
-                            background: 'rgba(34,197,94,0.12)',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            color: '#22c55e',
-                          }}>
-                            <ImagePlus size={16} />
-                          </div>
-                          <span style={{ fontSize: 9, color: 'var(--text-muted)', fontWeight: 600, lineHeight: 1.3 }}>
-                            Add
-                          </span>
-                          <input
-                            id="item-images-upload"
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp,image/gif"
-                            multiple
-                            style={{ display: 'none' }}
-                            onChange={handleImageChange}
-                          />
-                        </label>
-                      )}
-
-                      {/* Empty state — show big dropzone when no images yet */}
-                      {imagePreviews.length === 0 && (
-                        <label
-                          htmlFor="item-images-upload"
-                          style={{
-                            flex: 1, minWidth: 200, height: 110,
-                            borderRadius: 12,
-                            border: '2px dashed var(--border-color)',
-                            background: 'var(--bg-card)',
-                            display: 'flex', flexDirection: 'column',
-                            alignItems: 'center', justifyContent: 'center',
-                            gap: 8, cursor: 'pointer',
-                            transition: 'border-color 0.2s',
-                            textAlign: 'center', padding: '0 16px',
-                          }}
-                          onDragOver={(e) => { e.preventDefault(); e.currentTarget.style.borderColor = '#22c55e'; }}
-                          onDragLeave={(e) => { e.currentTarget.style.borderColor = ''; }}
-                          onDrop={(e) => {
-                            e.preventDefault();
-                            e.currentTarget.style.borderColor = '';
-                            if (e.dataTransfer.files) addImageFiles(e.dataTransfer.files);
-                          }}
-                        >
-                          <div style={{
-                            width: 44, height: 44, borderRadius: '50%',
-                            background: 'rgba(34,197,94,0.12)',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#22c55e',
-                          }}>
-                            <ImagePlus size={20} />
-                          </div>
-                          <div>
-                            <div style={{ fontWeight: 600, fontSize: 'var(--fs-sm)', color: 'var(--text-primary)' }}>
-                              Click or drag & drop images
-                            </div>
-                            <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>
-                              JPG, PNG, WEBP · up to 5 images · 5 MB each
-                            </div>
-                          </div>
-                        </label>
-                      )}
-                    </div>
-                  </div>
-
-                </form>
-              </div>
-
-              {/* ── Pinned submit button ── */}
-              <div
-                style={{
-                  padding: '16px 24px',
-                  borderTop: '1px solid var(--border-color)',
-                  flexShrink: 0,
-                  background: 'var(--bg-card)',
-                }}
-              >
-                <button
-                  type="submit"
-                  form="nomenclature-form"
-                  disabled={submitting}
-                  className="btn btn-primary-farm w-100 justify-content-center press-scale"
-                  style={{ padding: '12px' }}
-                >
-                  {submitting ? (
-                    <><span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Uploading & Saving...</>
-                  ) : editingItem ? 'Save Nomenclature' : 'Register Nomenclature'}
-                </button>
-              </div>
-            </motion.div>
-          </div>
-          )}
-        </AnimatePresence>,
-        document.body
-      )}
+      {editor}
 
       {/* Lightbox for viewing all images of an item */}
       <ImageLightbox

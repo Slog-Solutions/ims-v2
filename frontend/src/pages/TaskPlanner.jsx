@@ -1,3 +1,4 @@
+import usePagination from '../components/common/usePagination.jsx';
 import React, { useState, useEffect } from 'react';
 import { useSelector } from 'react-redux';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -18,6 +19,48 @@ import {
 } from 'lucide-react';
 import api from '../api/api.js';
 import { useToast } from '../components/layout/Toast.jsx';
+import TableLoadingSkeleton from '../components/common/TableLoadingSkeleton.jsx';
+
+function PhysicalOptions({ items, sort, allocatedList, nomenclatureId, requiredQty, handleToggleItemSelection }) {
+  const physicalPage = usePagination(items, sort);
+  return (
+    <>
+      <div className="d-flex gap-2 flex-wrap" style={{ padding: '2px' }}>
+        {physicalPage.rows.map((pi) => {
+          const isSelected = allocatedList.includes(pi._id);
+          const isAssignedToOther = pi.status === 'task_assigned' && !isSelected;
+
+          return (
+            <button
+              key={pi._id}
+              disabled={isAssignedToOther}
+              onClick={() => handleToggleItemSelection(nomenclatureId, pi._id, requiredQty)}
+              className={`data-row btn text-start p-2.5 rounded-3 border transition-all d-flex flex-column justify-content-between align-items-start ${isSelected ? 'border-success text-success bg-success-subtle shadow-sm' :
+                  isAssignedToOther ? 'opacity-40 border-dashed text-muted cursor-not-allowed' :
+                    'border-success-subtle text-dark-theme hover:bg-success-subtle'
+                }`}
+              style={{
+                width: '135px',
+                fontSize: 'var(--fs-xs)',
+                cursor: isAssignedToOther ? 'not-allowed' : 'pointer'
+              }}
+            >
+              <div className="d-flex justify-content-between align-items-center w-100 mb-1">
+                <span className="fw-bold">{pi.serialNumber}</span>
+                {isSelected && <Check size={12} />}
+              </div>
+              <div className="text-muted d-flex justify-content-between w-100" style={{ fontSize: 'var(--fs-xs)' }}>
+                <span>Procured: {pi.procurementYear}</span>
+                <span>Age: {pi.age}y</span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+      {physicalPage.controls}
+    </>
+  );
+}
 
 const TaskPlanner = () => {
   const { user } = useSelector((state) => state.auth);
@@ -62,19 +105,21 @@ const TaskPlanner = () => {
   const fetchTasksAndSets = async () => {
     try {
       setLoadingTasks(true);
-      const tasksRes = await api.get('/tasks');
+      const [tasksRes, setsResData, estsRes] = await Promise.all([
+        api.get('/tasks'),
+        api.get('/equipment-sets'),
+        isMaster ? api.get('/users') : Promise.resolve(null),
+      ]);
       if (tasksRes.data.success) {
         setTasks(tasksRes.data.data);
       }
 
-      const setsResData = await api.get('/equipment-sets');
       if (setsResData.data.success) {
         setEquipmentSets(setsResData.data.data);
       }
 
       if (isMaster) {
-        const estsRes = await api.get('/users');
-        if (estsRes.data.success) {
+        if (estsRes?.data.success) {
           setEstablishments(estsRes.data.data.users.filter(u => u.role === 'establishment'));
         }
       }
@@ -243,6 +288,10 @@ const TaskPlanner = () => {
     });
   };
 
+  const taskPage = usePagination(tasks);
+  const checkPage = usePagination(availabilityCheck, selectedTask?._id);
+  const allocationPage = usePagination(selectedTask?.requiredEquipmentSet?.items, selectedTask?._id);
+
   return (
     <div className="container-fluid py-3">
       {/* Header */}
@@ -264,9 +313,18 @@ const TaskPlanner = () => {
       </div>
 
       {loadingTasks ? (
-        <div className="d-flex justify-content-center align-items-center py-5">
-          <div className="spinner-border text-success" role="status">
-            <span className="visually-hidden">Loading tasks...</span>
+        <div className="row g-4" role="status" aria-label="Loading tasks" aria-busy="true">
+          <div className="col-lg-4">
+            <div className="card-farm glass-panel p-4">
+              <div className="skeleton skeleton-text mb-3" style={{ width: '55%', height: 18 }} />
+              <TableLoadingSkeleton columns={1} rows={6} />
+            </div>
+          </div>
+          <div className="col-lg-8">
+            <div className="card-farm glass-panel p-4">
+              <div className="skeleton skeleton-text mb-3" style={{ width: '45%', height: 18 }} />
+              <TableLoadingSkeleton columns={4} rows={6} />
+            </div>
           </div>
         </div>
       ) : (
@@ -275,15 +333,15 @@ const TaskPlanner = () => {
           {/* LEFT COLUMN: List of planned / active tasks */}
           <div className="col-lg-4">
             <div className="card-farm glass-panel p-4 h-100 d-flex flex-column gap-3">
-              <h3 className="fw-bold mb-2 text-dark-theme" style={{ fontSize: '18px' }}>Operations Dashboard</h3>
+              <h3 className="fw-bold mb-2 text-dark-theme" style={{ fontSize: 'var(--fs-h2)' }}>Operations Dashboard</h3>
 
               {tasks.length === 0 ? (
-                <div className="text-center p-4 text-muted" style={{ fontSize: '13px' }}>
+                <div className="text-center p-4 text-muted" style={{ fontSize: 'var(--fs-sm)' }}>
                   No planned or active tasks found.
                 </div>
               ) : (
-                <div className="d-flex flex-column gap-2" style={{ maxHeight: '550px', overflowY: 'auto' }}>
-                  {tasks.map((task) => {
+                <div className="d-flex flex-column gap-2">
+                  {taskPage.rows.map((task) => {
                     const isSelected = selectedTask?._id === task._id;
                     const itemsAllocCount = task.allocatedItems?.length || 0;
 
@@ -291,35 +349,36 @@ const TaskPlanner = () => {
                       <div
                         key={task._id}
                         onClick={() => setSelectedTask(task)}
-                        className={`p-3 rounded-4 cursor-pointer transition-all border ${isSelected ? 'border-success' : 'border-success-subtle'}`}
+                        className={`data-row p-3 rounded-4 cursor-pointer transition-all border ${isSelected ? 'border-success' : 'border-success-subtle'}`}
                         style={{
                           background: isSelected ? 'rgba(92, 123, 87, 0.12)' : 'var(--bg-card)',
                           boxShadow: isSelected ? 'var(--shadow-md)' : 'none'
                         }}
                       >
                         <div className="d-flex justify-content-between align-items-start mb-2">
-                          <h4 className="fw-bold mb-0 text-success text-truncate" style={{ fontSize: '15px', maxWidth: '70%' }}>{task.name}</h4>
+                          <h4 className="fw-bold mb-0 text-success text-truncate" style={{ fontSize: 'var(--fs-h3)', maxWidth: '70%' }}>{task.name}</h4>
                           <span className={`badge py-1 px-2 rounded-pill border-0 ${task.status === 'active' ? 'bg-success text-white' :
                               task.status === 'completed' ? 'bg-info text-white' :
                                 task.status === 'cancelled' ? 'bg-danger text-white' :
                                   'bg-warning text-dark'
-                            }`} style={{ fontSize: '10px' }}>
+                            }`} style={{ fontSize: 'var(--fs-xs)' }}>
                             {task.status.toUpperCase()}
                           </span>
                         </div>
-                        <p className="text-muted text-truncate mb-2" style={{ fontSize: '12px' }}>{task.description}</p>
+                        <p className="text-muted text-truncate mb-2" style={{ fontSize: 'var(--fs-xs)' }}>{task.description}</p>
 
-                        <div className="d-flex align-items-center justify-content-between text-muted border-top pt-2 mt-1" style={{ fontSize: '11px' }}>
+                        <div className="d-flex align-items-center justify-content-between text-muted border-top pt-2 mt-1" style={{ fontSize: 'var(--fs-xs)' }}>
                           <span className="d-flex align-items-center gap-1"><Layers size={11} /> {task.requiredEquipmentSet.name}</span>
                           <span className="d-flex align-items-center gap-1"><MapPin size={11} /> {task.assignedEstablishment.establishmentName}</span>
                         </div>
-                        <div className="d-flex align-items-center justify-content-between text-muted mt-1.5" style={{ fontSize: '11px' }}>
+                        <div className="d-flex align-items-center justify-content-between text-muted mt-1.5" style={{ fontSize: 'var(--fs-xs)' }}>
                           <span className="d-flex align-items-center gap-1"><Calendar size={11} /> {new Date(task.startDate).toLocaleDateString('en-IN')}</span>
                           <span className="fw-bold text-success">{itemsAllocCount} Allocated</span>
                         </div>
                       </div>
                     );
                   })}
+                  {taskPage.controls}
                 </div>
               )}
             </div>
@@ -332,7 +391,7 @@ const TaskPlanner = () => {
                 <div className="card-farm glass-panel p-5 text-center h-100 d-flex flex-column justify-content-center align-items-center">
                   <Calendar size={48} className="text-success mb-3 opacity-30" />
                   <h4 className="fw-bold text-success">Select a Combat Task</h4>
-                  <p className="text-muted">Select an engineer operation on the left panel to review store availability, coordinate deficiencies, and assign serialized inventory.</p>
+                  <p className="text-muted">Choose a task from the Operations Dashboard to review stock, check shortages and assign equipment.</p>
                 </div>
               ) : (
                 <motion.div
@@ -346,8 +405,8 @@ const TaskPlanner = () => {
                   <div className="card-farm glass-panel p-4">
                     <div className="d-flex justify-content-between align-items-start mb-3 flex-wrap gap-2">
                       <div>
-                        <h3 className="fw-bold text-success mb-1" style={{ fontSize: '20px' }}>{selectedTask.name}</h3>
-                        <p className="text-muted mb-0" style={{ fontSize: '13px' }}>{selectedTask.description}</p>
+                        <h3 className="fw-bold text-success mb-1" style={{ fontSize: 'var(--fs-h2)' }}>{selectedTask.name}</h3>
+                        <p className="text-muted mb-0" style={{ fontSize: 'var(--fs-sm)' }}>{selectedTask.description}</p>
                       </div>
 
                       {/* Task control action */}
@@ -356,14 +415,14 @@ const TaskPlanner = () => {
                           <button
                             onClick={() => handleUpdateStatus(selectedTask._id, 'completed')}
                             className="btn btn-sm btn-outline-success rounded-pill px-3 py-1.5 font-semibold"
-                            style={{ fontSize: '12px' }}
+                            style={{ fontSize: 'var(--fs-xs)' }}
                           >
                             Mark Completed
                           </button>
                           <button
                             onClick={() => handleUpdateStatus(selectedTask._id, 'cancelled')}
                             className="btn btn-sm btn-outline-danger rounded-pill px-3 py-1.5 font-semibold"
-                            style={{ fontSize: '12px' }}
+                            style={{ fontSize: 'var(--fs-xs)' }}
                           >
                             Cancel Operation
                           </button>
@@ -371,7 +430,7 @@ const TaskPlanner = () => {
                       )}
                     </div>
 
-                    <div className="row g-2 border-top pt-3 text-muted" style={{ fontSize: '13px' }}>
+                    <div className="row g-2 border-top pt-3 text-muted" style={{ fontSize: 'var(--fs-sm)' }}>
                       <div className="col-md-4">
                         <span className="d-block fw-semibold text-success">Required Equipment Set</span>
                         <span className="fw-bold text-dark-theme">{selectedTask.requiredEquipmentSet.name}</span>
@@ -394,11 +453,9 @@ const TaskPlanner = () => {
                     <>
                       {/* Category 1: Deficiency & Availability Audits */}
                       <div className="card-farm glass-panel p-4">
-                        <h3 className="fw-bold mb-3" style={{ fontSize: '18px' }}>Store Deficiency Auditing</h3>
+                        <h3 className="fw-bold mb-3" style={{ fontSize: 'var(--fs-h2)' }}>Store Deficiency Auditing</h3>
                         {loadingDetails ? (
-                          <div className="d-flex justify-content-center py-4">
-                            <div className="spinner-border text-success" role="status"></div>
-                          </div>
+                          <TableLoadingSkeleton columns={5} rows={4} />
                         ) : (
                           <div className="table-responsive-farm">
                             <table className="table glass-table align-middle mb-0">
@@ -412,7 +469,7 @@ const TaskPlanner = () => {
                                 </tr>
                               </thead>
                               <tbody>
-                                {availabilityCheck.map((check, idx) => {
+                                {checkPage.rows.map((check, idx) => {
                                   const allocatedCount = selectedAllocations[check.itemId]?.length || 0;
                                   const shortage = Math.max(0, check.required - check.serviceable);
 
@@ -440,24 +497,25 @@ const TaskPlanner = () => {
                             </table>
                           </div>
                         )}
+                        {!loadingDetails && checkPage.controls}
                       </div>
 
                       {/* Category 2: Serialized Item Allocation Panel */}
                       <div className="card-farm glass-panel p-4">
                         <div className="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
                           <div>
-                            <h3 className="fw-bold mb-1" style={{ fontSize: '18px' }}>Serialized Stores Allocation</h3>
-                            <p className="text-muted mb-0" style={{ fontSize: '12px' }}>Choose the specific physical items to deploy for this drill/operation.</p>
+                            <h3 className="fw-bold mb-1" style={{ fontSize: 'var(--fs-h2)' }}>Serialized Stores Allocation</h3>
+                            <p className="text-muted mb-0" style={{ fontSize: 'var(--fs-xs)' }}>Choose the specific physical items to deploy for this drill/operation.</p>
                           </div>
 
                           {/* Vintage Priority filter */}
                           <div className="d-flex align-items-center gap-2">
-                            <span className="text-muted d-flex align-items-center gap-1" style={{ fontSize: '12px' }}><Filter size={13} /> Vintage Priority:</span>
+                            <span className="text-muted d-flex align-items-center gap-1" style={{ fontSize: 'var(--fs-xs)' }}><Filter size={13} /> Vintage Priority:</span>
                             <select
                               className="form-select glass-input border-success-subtle py-1.5 px-3 rounded-3"
                               value={vintageFilter}
                               onChange={(e) => setVintageFilter(e.target.value)}
-                              style={{ width: '150px', fontSize: '12px', background: 'var(--bg-card)', color: 'var(--text-dark)' }}
+                              style={{ width: '150px', fontSize: 'var(--fs-xs)', background: 'var(--bg-card)', color: 'var(--text-dark)' }}
                             >
                               <option value="newest">Newest First (Low Age)</option>
                               <option value="oldest">Oldest First (High Age)</option>
@@ -466,12 +524,10 @@ const TaskPlanner = () => {
                         </div>
 
                         {loadingDetails ? (
-                          <div className="d-flex justify-content-center py-4">
-                            <div className="spinner-border text-success" role="status"></div>
-                          </div>
+                          <TableLoadingSkeleton columns={4} rows={3} />
                         ) : (
                           <div className="d-flex flex-column gap-3">
-                            {selectedTask.requiredEquipmentSet.items.map((setItem) => {
+                            {allocationPage.rows.map((setItem) => {
                               const nomenclatureId = setItem.item._id || setItem.item;
                               const nomenclatureName = setItem.item.nomenclature || 'Item';
                               const requiredQty = setItem.requiredQuantity;
@@ -482,59 +538,31 @@ const TaskPlanner = () => {
                               return (
                                 <div key={nomenclatureId} className="border rounded-4 p-3" style={{ background: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
                                   <div className="d-flex justify-content-between align-items-center mb-2.5">
-                                    <h4 className="fw-bold mb-0 text-success" style={{ fontSize: '14px' }}>
+                                    <h4 className="fw-bold mb-0 text-success" style={{ fontSize: 'var(--fs-body)' }}>
                                       {nomenclatureName}
-                                      <span className="text-muted ms-2" style={{ fontSize: '12px' }}>({allocatedList.length} of {requiredQty} Allocated)</span>
+                                      <span className="text-muted ms-2" style={{ fontSize: 'var(--fs-xs)' }}>({allocatedList.length} of {requiredQty} Allocated)</span>
                                     </h4>
                                     {allocatedList.length === requiredQty ? (
-                                      <span className="badge bg-success text-white py-1 px-2.5 rounded-pill" style={{ fontSize: '10px' }}><ShieldCheck size={11} className="inline me-1" /> Ready</span>
+                                      <span className="badge bg-success text-white py-1 px-2.5 rounded-pill" style={{ fontSize: 'var(--fs-xs)' }}><ShieldCheck size={11} className="inline me-1" /> Ready</span>
                                     ) : (
-                                      <span className="badge bg-warning text-dark py-1 px-2.5 rounded-pill" style={{ fontSize: '10px' }}>Allocation Incomplete</span>
+                                      <span className="badge bg-warning text-dark py-1 px-2.5 rounded-pill" style={{ fontSize: 'var(--fs-xs)' }}>Allocation Incomplete</span>
                                     )}
                                   </div>
 
                                   {unitPhysicals.length === 0 ? (
-                                    <div className="text-muted p-2 text-center" style={{ fontSize: '12px' }}>
+                                    <div className="text-muted p-2 text-center" style={{ fontSize: 'var(--fs-xs)' }}>
                                       No serviceable physical items of this nomenclature available at this unit store.
                                     </div>
                                   ) : (
-                                    <div className="d-flex gap-2 flex-wrap" style={{ maxHeight: '120px', overflowY: 'auto', padding: '2px' }}>
-                                      {unitPhysicals.map((pi) => {
-                                        const isSelected = allocatedList.includes(pi._id);
-                                        const isAssignedToOther = pi.status === 'task_assigned' && !isSelected;
-
-                                        return (
-                                          <button
-                                            key={pi._id}
-                                            disabled={isAssignedToOther}
-                                            onClick={() => handleToggleItemSelection(nomenclatureId, pi._id, requiredQty)}
-                                            className={`btn text-start p-2.5 rounded-3 border transition-all d-flex flex-column justify-content-between align-items-start ${isSelected ? 'border-success text-success bg-success-subtle shadow-sm' :
-                                                isAssignedToOther ? 'opacity-40 border-dashed text-muted cursor-not-allowed' :
-                                                  'border-success-subtle text-dark-theme hover:bg-success-subtle'
-                                              }`}
-                                            style={{
-                                              width: '135px',
-                                              fontSize: '11px',
-                                              cursor: isAssignedToOther ? 'not-allowed' : 'pointer'
-                                            }}
-                                          >
-                                            <div className="d-flex justify-content-between align-items-center w-100 mb-1">
-                                              <span className="fw-bold">{pi.serialNumber}</span>
-                                              {isSelected && <Check size={12} />}
-                                            </div>
-                                            <div className="text-muted d-flex justify-content-between w-100" style={{ fontSize: '10px' }}>
-                                              <span>Procured: {pi.procurementYear}</span>
-                                              <span>Age: {pi.age}y</span>
-                                            </div>
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
+                                    <PhysicalOptions items={unitPhysicals} sort={vintageFilter}
+                                      allocatedList={allocatedList} nomenclatureId={nomenclatureId}
+                                      requiredQty={requiredQty} handleToggleItemSelection={handleToggleItemSelection} />
                                   )}
                                 </div>
                               );
                             })}
 
+                            {allocationPage.controls}
                             {/* Submit Allocations */}
                             <div className="d-flex justify-content-end gap-3 border-top pt-3 mt-2">
                               <button

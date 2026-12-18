@@ -3,20 +3,20 @@ import ApiError from '../utils/ApiError.js';
 import ApiResponse from '../utils/ApiResponse.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { USER_ROLES } from '../utils/constants.js';
-import { uploadToCloudinary, deleteFromCloudinary } from '../config/cloudinary.js';
+import { saveItemImage, deleteItemImage } from '../config/itemImages.js';
 
-/**
- * Upload all files in req.files array to Cloudinary
- * Returns array of { url, publicId }
- */
-const uploadFiles = async (files, folder = 'nomenclature-items') => {
-  if (!files || files.length === 0) return [];
-  return Promise.all(
-    files.map(async (file) => {
-      const result = await uploadToCloudinary(file.buffer, folder);
-      return { url: result.secure_url, publicId: result.public_id };
-    })
-  );
+// Roll back newly stored files if any upload or the database write fails.
+const withImages = async (files, persist) => {
+  const results = await Promise.allSettled((files || []).map(saveItemImage));
+  const images = results.filter(result => result.status === 'fulfilled').map(result => result.value);
+  try {
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+    return await persist(images);
+  } catch (error) {
+    await Promise.allSettled(images.map(image => deleteItemImage(image.publicId)));
+    throw error;
+  }
 };
 
 // @desc    Create new Nomenclature Item
@@ -39,17 +39,14 @@ export const createItem = asyncHandler(async (req, res) => {
     throw ApiError.conflict('An item with this ledger folio already exists');
   }
 
-  // Upload all images (req.files is an array from uploadMultipleImages middleware)
-  const images = await uploadFiles(req.files);
-
-  const item = await Item.create({
+  const item = await withImages(req.files, images => Item.create({
     nomenclature,
     unitOfIssue,
     ledgerFolio,
     description,
     minStockLevel,
     images,
-  });
+  }));
 
   res.status(201).json(ApiResponse.created(item, 'Nomenclature item created successfully'));
 });
@@ -71,12 +68,13 @@ export const getItems = asyncHandler(async (req, res) => {
 
   const skip = (page - 1) * limit;
 
-  const items = await Item.find(query)
-    .sort({ nomenclature: 1 })
-    .skip(skip)
-    .limit(Number(limit));
-
-  const total = await Item.countDocuments(query);
+  const [items, total] = await Promise.all([
+    Item.find(query)
+      .sort({ nomenclature: 1 })
+      .skip(skip)
+      .limit(Number(limit)),
+    Item.countDocuments(query),
+  ]);
 
   res.status(200).json(
     ApiResponse.success({
@@ -127,24 +125,19 @@ export const updateItem = asyncHandler(async (req, res) => {
   if (description !== undefined) item.description = description;
   if (minStockLevel !== undefined) item.minStockLevel = minStockLevel;
 
-  // Remove images by publicId if requested
-  if (removeImageIds) {
-    const toRemove = Array.isArray(removeImageIds) ? removeImageIds : [removeImageIds];
-    await Promise.all(toRemove.map((pid) => deleteFromCloudinary(pid)));
-    item.images = item.images.filter((img) => !toRemove.includes(img.publicId));
+  const toRemove = new Set(Array.isArray(removeImageIds) ? removeImageIds : [removeImageIds]);
+  const removed = item.images.filter(img => toRemove.has(img.publicId));
+  const retained = item.images.filter(img => !toRemove.has(img.publicId));
+  const slots = 5 - retained.length;
+  if (req.files?.length && slots <= 0) {
+    throw ApiError.badRequest('Maximum 5 images reached. Remove some before adding new ones.');
   }
 
-  // Upload new images and append (capped at 5 total)
-  if (req.files && req.files.length > 0) {
-    const slots = 5 - item.images.length;
-    if (slots <= 0) {
-      throw ApiError.badRequest('Maximum 5 images reached. Remove some before adding new ones.');
-    }
-    const newImages = await uploadFiles(req.files.slice(0, slots));
-    item.images = [...item.images, ...newImages];
-  }
-
-  await item.save();
+  await withImages(req.files?.slice(0, slots), images => {
+    item.images = [...retained, ...images];
+    return item.save();
+  });
+  await Promise.all(removed.map(img => deleteItemImage(img.publicId)));
   res.status(200).json(ApiResponse.success(item, 'Item updated successfully'));
 });
 
@@ -161,7 +154,7 @@ export const deleteItem = asyncHandler(async (req, res) => {
 
   // Delete all Cloudinary images
   if (item.images && item.images.length > 0) {
-    await Promise.all(item.images.map((img) => deleteFromCloudinary(img.publicId)));
+    await Promise.all(item.images.map((img) => deleteItemImage(img.publicId)));
     item.images = [];
   }
 

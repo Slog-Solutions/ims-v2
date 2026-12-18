@@ -100,11 +100,11 @@ const ToastItem = ({ toast, onDismiss }) => {
 
       {/* Body */}
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--text-dark)', marginBottom: 2, lineHeight: 1.3 }}>
+        <div style={{ fontWeight: 700, fontSize: 'var(--fs-sm)', color: 'var(--text-dark)', marginBottom: 2, lineHeight: 1.3 }}>
           {toast.title}
         </div>
         {toast.sub && (
-          <div style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {toast.sub}
           </div>
         )}
@@ -116,7 +116,7 @@ const ToastItem = ({ toast, onDismiss }) => {
           <button
             onClick={() => { toast.action.onClick?.(); dismiss(); }}
             style={{
-              fontSize: 12,
+              fontSize: 'var(--fs-xs)',
               fontWeight: 700,
               padding: '4px 10px',
               borderRadius: 8,

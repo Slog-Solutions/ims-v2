@@ -43,6 +43,7 @@ const stockLedgerSchema = new mongoose.Schema({
 });
 
 stockLedgerSchema.index({ establishment: 1, item: 1 });
+stockLedgerSchema.index({ establishment: 1, createdAt: -1 });
 stockLedgerSchema.index({ createdAt: -1 });
 
 const StockLedger = mongoose.model('StockLedger', stockLedgerSchema);

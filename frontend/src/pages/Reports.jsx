@@ -1,11 +1,16 @@
+import usePagination from '../components/common/usePagination.jsx';
+import './RegisterTypography.css';
+import './Reports.css';
+import fetchAllItems from '../api/fetchAllItems.js';
 import React, { useState, useEffect } from 'react';
 import { useSelector } from 'react-redux';
 import { motion } from 'framer-motion';
 import {
-  BookOpen, FileSpreadsheet, Download, Search,
-  Grid, ClipboardList, AlertTriangle, ArrowDown, ArrowUp
+  BookOpen, CircleCheck, Download, Search,
+  Grid, AlertTriangle
 } from 'lucide-react';
 import api from '../api/api.js';
+import TableLoadingSkeleton from '../components/common/TableLoadingSkeleton.jsx';
 
 const Reports = () => {
   const { user } = useSelector((state) => state.auth);
@@ -26,20 +31,21 @@ const Reports = () => {
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
 
+  const [stockFilter, setStockFilter] = useState('all');
+  const [unit, setUnit] = useState('');
+
   const fetchInitialFilters = async () => {
     try {
-      const itemsRes = await api.get('/items');
-      if (itemsRes.data.success) {
-        setItemsList(itemsRes.data.data.items);
-        if (itemsRes.data.data.items.length > 0) {
-          setSelectedItem(itemsRes.data.data.items[0]._id);
-        }
-      }
+      const [items, estRes] = await Promise.all([
+        fetchAllItems(),
+        isMaster ? api.get('/users') : Promise.resolve(null),
+      ]);
+      setItemsList(items);
+      if (items.length) setSelectedItem(items[0]._id);
 
       // Master user needs the list of establishments
       if (isMaster) {
-        const estRes = await api.get('/users'); // gets all users (master and establishments)
-        if (estRes.data.success) {
+        if (estRes?.data.success) {
           const units = estRes.data.data.users.filter(u => u.role === 'establishment');
           setEstablishments(units);
           if (units.length > 0) {
@@ -126,87 +132,93 @@ const Reports = () => {
     window.open(exportUrl, '_blank');
   };
 
-  const filteredInventory = inventoryList.filter(itemObj =>
-    itemObj.item.nomenclature.toLowerCase().includes(search.toLowerCase()) ||
-    itemObj.item.ledgerFolio.toLowerCase().includes(search.toLowerCase())
-  );
+  const consolidated = selectedEst === 'consolidated';
+  const records = consolidated ? consolidatedData?.report ?? [] : inventoryList;
+  const units = [...new Set(records.map(row => row.item.unitOfIssue))].sort();
+  const query = search.trim().toLowerCase();
+  const filtered = records.filter(({ item, balance }) => {
+    const below = balance < item.minStockLevel;
+    return (!unit || unit === item.unitOfIssue)
+      && (consolidated || stockFilter === 'all' || below === (stockFilter === 'low'))
+      && (item.nomenclature.toLowerCase().includes(query) || item.ledgerFolio.toLowerCase().includes(query));
+  });
+  const register = usePagination(filtered, JSON.stringify([activeTab, selectedEst, search, stockFilter, unit]));
+  const history = usePagination(ledgerHistory, JSON.stringify([activeTab, selectedEst, selectedItem]));
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 15 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4 }}
-      className="container-fluid py-2"
+      className="container-fluid py-2 register-page"
     >
       {/* Header */}
       <div className="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-3">
         <div>
-          <h1 className="page-title gradient-text mb-1">Ledgers & Reports Portal</h1>
-          <p className="page-subtitle mb-0">Review running stock registers, ledger sheets, and export official summaries</p>
+          <h1 className="dashboard-title">Ledgers & Reports Portal</h1>
+          <p className="dashboard-subtitle">Review running stock registers, ledger sheets, and export official summaries</p>
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="d-flex border-bottom mb-4 gap-2">
+      <div className="report-switch mb-3" role="group" aria-label="Report view">
         <button
           onClick={() => setActiveTab('register')}
-          className={`btn py-2.5 px-4 fw-bold border-0 border-bottom rounded-0 d-flex align-items-center gap-2 ${activeTab === 'register' ? 'border-success text-success border-2' : 'text-muted'}`}
+          aria-pressed={activeTab === 'register'}
         >
           <Grid size={18} /> Stock Registers
         </button>
         <button
-          onClick={() => setActiveTab('ledger')}
-          className={`btn py-2.5 px-4 fw-bold border-0 border-bottom rounded-0 d-flex align-items-center gap-2 ${activeTab === 'ledger' ? 'border-success text-success border-2' : 'text-muted'}`}
+          onClick={() => {
+            if (consolidated) setSelectedEst(establishments[0]?._id ?? '');
+            setActiveTab('ledger');
+          }}
+          aria-pressed={activeTab === 'ledger'}
         >
           <BookOpen size={18} /> Ledger Sheet (Ledger Card)
         </button>
       </div>
 
       {activeTab === 'register' ? (
-        <div className="d-flex flex-column gap-4">
-          {/* Controls */}
-          <div className="card-farm p-3 d-flex justify-content-between align-items-center gap-3 flex-wrap">
-            <div className="d-flex align-items-center gap-3 flex-wrap">
+        <div className="card-farm ledger-panel">
+          <div className="ledger-tools">
+            <label className="ledger-search">
+              <Search size={16} aria-hidden="true" />
+              <input type="search" className="form-control" value={search}
+                aria-label="Search folio or nomenclature" placeholder="Search folio or nomenclature..."
+                onChange={event => setSearch(event.target.value)} />
+            </label>
+            {!consolidated && (
+              <div className="ledger-filters" role="group" aria-label="Stock level">
+                {[['all', 'All Items'], ['ok', 'Serviceable'], ['low', 'Below Min Level']].map(([value, label]) => (
+                  <button type="button" key={value} aria-pressed={stockFilter === value}
+                    onClick={() => setStockFilter(value)}>{label}</button>
+                ))}
+              </div>
+            )}
+            <div className="ledger-selects">
               {isMaster && (
-                <div className="d-flex align-items-center gap-2">
-                  <span className="text-muted fw-semibold" style={{ fontSize: '13px' }}>Establishment:</span>
-                  <select
-                    className="form-select py-1.5 px-3"
-                    style={{ width: '230px' }}
-                    value={selectedEst}
-                    onChange={(e) => setSelectedEst(e.target.value)}
-                  >
-                    <option value="consolidated">-- Consolidated Center Grid --</option>
+                <label>Establishment
+                  <select className="form-select" value={selectedEst}
+                    onChange={event => { setSelectedEst(event.target.value); setUnit(''); }}>
+                    <option value="consolidated">Consolidated Center Grid</option>
                     {establishments.map(est => (
                       <option key={est._id} value={est._id}>{est.establishmentName}</option>
                     ))}
                   </select>
-                </div>
+                </label>
               )}
-
-              {selectedEst !== 'consolidated' && (
-                <div className="position-relative" style={{ width: '280px' }}>
-                  <Search className="position-absolute text-muted" size={17} style={{ left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
-                  <input
-                    type="text"
-                    placeholder="Filter inventory table..."
-                    className="form-control ps-5 py-1.5"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                </div>
-              )}
+              <label>Unit
+                <select className="form-select" value={unit} onChange={event => setUnit(event.target.value)}>
+                  <option value="">All Units</option>
+                  {units.map(value => <option key={value}>{value}</option>)}
+                </select>
+              </label>
             </div>
           </div>
-
-          {/* Grid Register table */}
-          <div className="card-farm glass-panel p-4">
+          <div className="ledger-register">
             {loading ? (
-              <div className="d-flex justify-content-center py-5">
-                <div className="spinner-border text-success" role="status">
-                  <span className="visually-hidden">Loading stock register...</span>
-                </div>
-              </div>
+              <TableLoadingSkeleton columns={6} />
             ) : selectedEst === 'consolidated' ? (
               // Consolidated Master Grid View
               <div className="table-responsive-farm">
@@ -217,7 +229,7 @@ const Reports = () => {
                       <th>Folio</th>
                       <th>Unit</th>
                       {consolidatedData?.establishments.map(est => (
-                        <th key={est._id} className="text-center" style={{ fontSize: '11px', whiteSpace: 'normal', maxWidth: '100px' }}>
+                        <th key={est._id} className="text-center" style={{ whiteSpace: 'normal', maxWidth: '100px' }}>
                           {est.name}
                         </th>
                       ))}
@@ -225,15 +237,15 @@ const Reports = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {!consolidatedData || consolidatedData.report.length === 0 ? (
+                    {!filtered.length ? (
                       <tr>
                         <td colSpan={5 + (consolidatedData?.establishments.length || 0)} className="text-center py-4 text-muted">
-                          No stock records seeded.
+                          No matching stock records.
                         </td>
                       </tr>
                     ) : (
-                      consolidatedData.report.map((row, idx) => (
-                        <tr key={idx}>
+                      register.rows.map((row) => (
+                        <tr key={row.item._id}>
                           <td><span className="fw-semibold text-success">{row.item.nomenclature}</span></td>
                           <td><span className="font-mono text-muted">{row.item.ledgerFolio}</span></td>
                           <td>{row.item.unitOfIssue}</td>
@@ -264,30 +276,30 @@ const Reports = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredInventory.length === 0 ? (
+                    {filtered.length === 0 ? (
                       <tr>
-                        <td colSpan="6" className="text-center py-4 text-muted">No stock items in register.</td>
+                        <td colSpan="6" className="text-center py-4 text-muted">No matching stock records.</td>
                       </tr>
                     ) : (
-                      filteredInventory.map((inv, idx) => {
+                      register.rows.map((inv) => {
                         const isLow = inv.balance < inv.item.minStockLevel;
                         return (
-                          <tr key={idx}>
-                            <td><span className="badge bg-dark text-success-light border border-secondary font-mono px-2.5 py-1">{inv.item.ledgerFolio}</span></td>
-                            <td><span className="fw-bold text-success">{inv.item.nomenclature}</span></td>
+                          <tr key={inv.item._id}>
+                            <td><span className="ledger-folio">{inv.item.ledgerFolio}</span></td>
+                            <td className="ledger-name">
+                              <strong>{inv.item.nomenclature}</strong>
+                              {inv.item.description && <small title={inv.item.description}>{inv.item.description}</small>}
+                            </td>
                             <td>{inv.item.unitOfIssue}</td>
                             <td className="text-center">{inv.item.minStockLevel}</td>
-                            <td className="text-center fw-bold fs-6" style={{ color: isLow ? 'var(--accent-orange)' : 'var(--primary-green-light)' }}>
-                              {inv.balance}
+                            <td className="text-center">
+                              <strong className={isLow ? 'ledger-low' : 'ledger-ok'}>{inv.balance}</strong>
                             </td>
                             <td>
-                              {isLow ? (
-                                <span className="text-danger fw-semibold d-flex align-items-center" style={{ fontSize: '13px' }}>
-                                  <AlertTriangle size={15} className="me-1" /> Stock Below Minimum Level
-                                </span>
-                              ) : (
-                                <span className="text-success fw-semibold" style={{ fontSize: '13px' }}>Serviceable / Sufficient</span>
-                              )}
+                              <span className={isLow ? 'ledger-status ledger-low' : 'ledger-status ledger-ok'}>
+                                {isLow ? <><AlertTriangle size={14} /> Stock Below Minimum Level</>
+                                  : <><CircleCheck size={14} /> Serviceable / Sufficient</>}
+                              </span>
                             </td>
                           </tr>
                         );
@@ -298,6 +310,7 @@ const Reports = () => {
               </div>
             )}
           </div>
+          {!loading && register.controls}
         </div>
       ) : (
         // Ledger tab
@@ -305,10 +318,10 @@ const Reports = () => {
           {/* Filters */}
           <div className="card-farm p-3 d-flex align-items-center gap-3 flex-wrap">
             {isMaster && (
-              <div className="d-flex align-items-center gap-2">
-                <span className="text-muted fw-semibold" style={{ fontSize: '13px' }}>Establishment:</span>
+              <div className="d-flex align-items-center gap-2 register-filter">
+                <span className="text-muted">Establishment:</span>
                 <select
-                  className="form-select py-1.5 px-3"
+                  className="form-select py-1.5 ps-3"
                   style={{ width: '220px' }}
                   value={selectedEst}
                   onChange={(e) => setSelectedEst(e.target.value)}
@@ -320,10 +333,10 @@ const Reports = () => {
               </div>
             )}
 
-            <div className="d-flex align-items-center gap-2">
-              <span className="text-muted fw-semibold" style={{ fontSize: '13px' }}>Nomenclature:</span>
+            <div className="d-flex align-items-center gap-2 register-filter">
+              <span className="text-muted">Nomenclature:</span>
               <select
-                className="form-select py-1.5 px-3"
+                className="form-select py-1.5 ps-3"
                 style={{ width: '280px' }}
                 value={selectedItem}
                 onChange={(e) => setSelectedItem(e.target.value)}
@@ -341,16 +354,12 @@ const Reports = () => {
 
           {/* Ledger History sheet */}
           <div className="card-farm glass-panel p-4">
-            <h3 className="fw-bold text-success mb-3 text-center" style={{ fontSize: '18px', textDecoration: 'underline' }}>
+            <h3 className="text-success mb-3 text-center" style={{ textDecoration: 'underline' }}>
               Ledger Card (Folio Record Sheets)
             </h3>
 
             {loading ? (
-              <div className="d-flex justify-content-center py-5">
-                <div className="spinner-border text-success" role="status">
-                  <span className="visually-hidden">Loading history log...</span>
-                </div>
-              </div>
+              <TableLoadingSkeleton columns={6} rows={6} />
             ) : (
               <div className="table-responsive-farm">
                 <table className="table table-bordered glass-table align-middle mb-0">
@@ -370,12 +379,12 @@ const Reports = () => {
                         <td colSpan="6" className="text-center py-4 text-muted">No transactions recorded for this item.</td>
                       </tr>
                     ) : (
-                      ledgerHistory.map((tx, idx) => {
+                      history.rows.map((tx, idx) => {
                         const isReceipt = tx.quantity > 0;
                         const isSeeding = tx.transactionType === 'seeding';
                         return (
                           <tr key={tx._id}>
-                            <td className="text-center text-muted font-bold">{idx + 1}</td>
+                            <td className="text-center text-muted font-bold">{history.offset + idx + 1}</td>
                             <td>{new Date(tx.createdAt).toLocaleDateString('en-IN')}</td>
                             <td>
                               {isSeeding ? (
@@ -403,6 +412,7 @@ const Reports = () => {
                 </table>
               </div>
             )}
+            {!loading && history.controls}
           </div>
         </div>
       )}

@@ -1,1020 +1,1125 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import fetchAllItems from '../api/fetchAllItems.js';
+import usePagination from '../components/common/usePagination.jsx';
+import { createPortal } from 'react-dom';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSelector } from 'react-redux';
+import { useNavigate } from 'react-router-dom';
 import {
-  Search, X, Package, Tag, BookOpen, Hash,
-  AlertTriangle, CheckCircle, Grid3X3, List, Filter,
-  ChevronRight, ChevronLeft, Image as ImageIcon, Layers, Ruler,
-  ArrowLeft, Maximize2, ZoomIn, Eye,
+  AnimatePresence,
+  LayoutGroup,
+  motion,
+  useReducedMotion,
+} from 'framer-motion';
+import {
+  BookOpen,
+  CalendarDays,
+  Check,
+  Pencil,
+  ChevronDown,
+  FileText,
+  Filter,
+  Grid2X2,
+  Layers,
+  List,
+  MoreVertical,
+  Package,
+  Plus,
+  Ruler,
+  Search,
+  SlidersHorizontal,
+  Tag,
+  X,
 } from 'lucide-react';
 import api from '../api/api.js';
-import { ITEM_UNITS } from '../utils/constants.js';
 import ImageLightbox from '../components/common/ImageLightbox.jsx';
+import InventoryEmptyState from './InventoryEmptyState.jsx';
+import useItemEditor from './useItemEditor.jsx';
+import { ITEM_UNITS, USER_ROLES } from '../utils/constants.js';
+import { snappy, soft, staggerBase } from '../motion/tokens.ts';
+import './ItemsCatalog.css';
 
-/* ─── Placeholder image when item has no imageUrl ─────────────────── */
-const PLACEHOLDER_COLORS = [
-  ['#1e3a5f', '#2563eb'],
-  ['#14532d', '#16a34a'],
-  ['#7c2d12', '#ea580c'],
-  ['#4c1d95', '#7c3aed'],
-  ['#164e63', '#0891b2'],
-  ['#713f12', '#ca8a04'],
-];
-const getPlaceholderGradient = (str) => {
-  let hash = 0;
-  for (let c of str) hash = (hash * 31 + c.charCodeAt(0)) & 0xffffffff;
-  return PLACEHOLDER_COLORS[Math.abs(hash) % PLACEHOLDER_COLORS.length];
-};
+const reducedTransition = { duration: 0.18 };
+const EMPTY_ITEMS = [];
 
-const ItemPlaceholder = ({ nomenclature, size = 120 }) => {
-  const [dark, light] = getPlaceholderGradient(nomenclature || 'item');
-  const initials = (nomenclature || 'IT')
-    .split(' ')
-    .slice(0, 2)
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase();
+const glide = { duration: 0.38, ease: [0.22, 1, 0.36, 1] };
+const unitOptions = [['All', 'All Units'], ...Object.values(ITEM_UNITS).map(unit => [unit, unit])];
+const minimumOptions = [['all', 'Min stock'], ['set', 'Above zero'], ['zero', 'Zero only']];
+const photoOptions = [['all', 'All Images'], ['with', 'With photos'], ['none', 'No photos']];
+const statusOptions = [['all', 'All Status'], ['in', 'In Stock'], ['low', 'Low Stock'], ['out', 'Out of Stock']];
+const sortOptions = [['newest', 'Newest'], ['name', 'Name A-Z'], ['min-stock', 'Min stock high-low'], ['available', 'Available high-low']];
+
+function StockBadge({ item }) {
+  const qty = item.availableStock;
+  if (qty == null) return <span className="catalog-stock">Stock &mdash;</span>;
+  const low = qty < item.minStockLevel;
+  return (
+    <span className={`catalog-stock${low || qty <= 0 ? ' is-low' : ''}`}>
+      {qty <= 0 ? 'Out of stock' : low ? 'Low stock' : 'In stock'} <strong>({qty})</strong>
+    </span>
+  );
+}
+
+function CatalogDropdown({ label, options, value, onChange, sort = false }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef(null);
+  const menu = useRef(null);
+  const reduceMotion = useReducedMotion();
+  const selected = options.find(([id]) => id === value)?.[1];
+
+  useEffect(() => {
+    if (open) menu.current?.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
+  }, [open]);
+
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  };
+
   return (
     <div
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size < 80 ? 10 : 16,
-        background: `linear-gradient(135deg, ${dark} 0%, ${light} 100%)`,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0,
-        fontSize: size * 0.28,
-        fontWeight: 800,
-        color: 'rgba(255,255,255,0.9)',
-        letterSpacing: '-0.02em',
-        userSelect: 'none',
+      className={`catalog-dropdown${sort ? ' is-sort' : ''}${!sort && value !== options[0][0] ? ' is-filtered' : ''}`}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && open) {
+          event.stopPropagation();
+          close();
+        }
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        if (!open) return setOpen(true);
+        const buttons = Array.from(menu.current.querySelectorAll('button'));
+        const index = buttons.indexOf(document.activeElement);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+          : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+        buttons[next]?.focus();
       }}
     >
-      {initials}
+      <button ref={trigger} type="button" aria-label={label + ', ' + selected} aria-haspopup="menu"
+        aria-expanded={open} onClick={() => setOpen(current => !current)}>
+        {sort && <span>Sort by</span>}{selected}
+        <motion.span animate={{ rotate: open ? 180 : 0 }} transition={{ duration: reduceMotion ? 0 : 0.16 }}>
+          <ChevronDown size={sort ? 18 : 15} />
+        </motion.span>
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div ref={menu} role="menu" aria-label={label}
+            initial={{ opacity: 0, y: reduceMotion ? 0 : -8 }}
+            animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: reduceMotion ? 0 : -4 }}
+            transition={{ ...glide, duration: 0.18 }}>
+            {options.map(([id, text]) => (
+              <button type="button" key={id} role="menuitemradio" aria-checked={value === id}
+                tabIndex={-1} onClick={() => { onChange(id); close(); }}>
+                {text}{value === id && <Check size={15} />}
+              </button>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+const RollingCount = ({ value, reduceMotion }) => (
+  <span className="catalog-count" aria-live="polite">
+    <AnimatePresence mode="popLayout" initial={false}>
+      <motion.span
+        key={value}
+        initial={{ opacity: 0, y: reduceMotion ? 0 : 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: reduceMotion ? 0 : -10 }}
+        transition={reduceMotion ? reducedTransition : snappy}
+      >
+        {value}
+      </motion.span>
+    </AnimatePresence>
+  </span>
+);
+
+const ItemPlaceholder = ({ name }) => {
+  const initials = String(name || 'Item')
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join('')
+    .toUpperCase();
+
+  return (
+    <div className="catalog-placeholder" aria-label={`${name} image unavailable`}>
+      <Package size={40} strokeWidth={1.6} aria-hidden="true" />
+      <span>{initials}</span>
     </div>
   );
 };
 
-/* ─── Stat pill ─────────────────────────────────────────────────────── */
-const StatPill = ({ icon: Icon, label, value, color }) => (
-  <div
-    style={{
-      display: 'flex',
-      alignItems: 'center',
-      gap: 10,
-      padding: '12px 16px',
-      borderRadius: 12,
-      background: color + '12',
-      border: `1px solid ${color}28`,
-      flex: 1,
-      minWidth: 0,
-    }}
-  >
-    <div
-      style={{
-        width: 36,
-        height: 36,
-        borderRadius: 10,
-        background: color + '20',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        color,
-        flexShrink: 0,
-      }}
-    >
-      <Icon size={17} />
-    </div>
-    <div style={{ minWidth: 0 }}>
-      <div style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{label}</div>
-      <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-dark)', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value}</div>
-    </div>
-  </div>
-);
+const CatalogHeader = ({ onNewItem, reduceMotion }) => {
+  const today = new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(new Date());
 
-/* ─── Item Card (Flipkart-style grid card) ───────────────────────── */
-const ItemCard = ({ item, onClick }) => {
-  const [activeImg, setActiveImg] = useState(0);
-  const imgs = item.images || [];
-  const firstImg = imgs[0]?.url || null;
+  return (
+    <motion.header
+      className="dashboard-page-heading catalog-header"
+      initial={{ opacity: 0, y: reduceMotion ? 0 : 18 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.32, ease: 'easeOut' }}
+    >
+      <div>
+        <h1 className="dashboard-title">Items Catalog</h1>
+        <p className="dashboard-subtitle">Manage your store ledger items and availability</p>
+      </div>
+      <div className="catalog-header-actions">
+        <span className="catalog-date-pill">
+          <CalendarDays size={16} aria-hidden="true" />
+          {today}
+        </span>
+        {onNewItem && <button type="button" className="catalog-primary-button" onClick={onNewItem}>
+          <Plus size={17} aria-hidden="true" />
+          New Item
+        </button>}
+      </div>
+    </motion.header>
+  );
+};
+
+const CatalogFilters = ({
+  unit,
+  status,
+  onStatusChange,
+  onUnitChange,
+  minimum,
+  onMinimumChange,
+  photos,
+  onPhotosChange,
+  describedOnly,
+  onDescribedOnlyChange,
+  onClear,
+  hasFilters,
+  reduceMotion,
+}) => {
+  const [moreOpen, setMoreOpen] = useState(false);
+  const popoverRef = useRef(null);
+
+  useEffect(() => {
+    if (!moreOpen) return undefined;
+    const handlePointerDown = (event) => {
+      if (!popoverRef.current?.contains(event.target)) setMoreOpen(false);
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMoreOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [moreOpen]);
+
   return (
     <motion.div
-      layout
-      initial={{ opacity: 0, y: 16 }}
+      className="catalog-filter-row"
+      initial={{ opacity: 0, y: reduceMotion ? 0 : 12 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.95 }}
-      transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-      onClick={() => onClick(item)}
-      style={{
-        background: 'var(--bg-card)',
-        borderRadius: 14,
-        border: '1.5px solid var(--border-color)',
-        overflow: 'hidden',
-        cursor: 'pointer',
-        display: 'flex',
-        flexDirection: 'column',
-        position: 'relative',
-        boxShadow: '0 2px 12px rgba(0,0,0,0.06)',
-      }}
-      whileHover={{
-        scale: 1.025,
-        boxShadow: '0 8px 32px rgba(34,197,94,0.16)',
-        borderColor: '#22c55e60',
-      }}
-      whileTap={{ scale: 0.98 }}
+      transition={{ delay: staggerBase, duration: 0.28 }}
     >
-      {/* Image Area */}
-      <div
-        className="item-card-image-bg"
-        style={{
-          height: 180,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          overflow: 'hidden',
-          position: 'relative',
-        }}
-      >
-        {firstImg ? (
-          <img
-            src={imgs[activeImg]?.url || firstImg}
-            alt={item.nomenclature}
-            style={{ width: '100%', height: '100%', objectFit: 'cover', transition: 'opacity 0.2s' }}
-          />
-        ) : (
-          <ItemPlaceholder nomenclature={item.nomenclature} size={100} />
-        )}
+      <CatalogDropdown label="Stock status" value={status} options={statusOptions} onChange={onStatusChange} />
+      <CatalogDropdown label="Unit of issue" value={unit} options={unitOptions} onChange={onUnitChange} />
+      <CatalogDropdown label="Minimum stock" value={minimum} options={minimumOptions} onChange={onMinimumChange} />
 
-        {/* Multi-image dot indicators */}
-        {imgs.length > 1 && (
-          <div
-            style={{
-              position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)',
-              display: 'flex', gap: 4,
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {imgs.map((_, i) => (
+      <CatalogDropdown label="Item images" value={photos} options={photoOptions} onChange={onPhotosChange} />
+
+      <div className="catalog-filter-popover-wrap" ref={popoverRef}>
+        <button
+          type="button"
+          className={`catalog-more-button${moreOpen ? ' is-open' : ''}`}
+          onClick={() => setMoreOpen((open) => !open)}
+          aria-expanded={moreOpen}
+        >
+          <SlidersHorizontal size={15} aria-hidden="true" />
+          More Filters
+          {hasFilters && <span className="catalog-filter-dot" aria-label="Filters active" />}
+        </button>
+        <AnimatePresence>
+          {moreOpen && (
+            <motion.div
+              className="catalog-filter-popover"
+              initial={{ opacity: 0, scale: reduceMotion ? 1 : 0.95, y: reduceMotion ? 0 : -4 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: reduceMotion ? 1 : 0.97, y: reduceMotion ? 0 : -4 }}
+              transition={{ duration: 0.16 }}
+            >
+              <div className="catalog-popover-heading">
+                <Filter size={15} aria-hidden="true" />
+                <span>More filters</span>
+              </div>
+              <label className="catalog-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={describedOnly}
+                  onChange={(event) => onDescribedOnlyChange(event.target.checked)}
+                />
+                <span>Only items with descriptions</span>
+              </label>
               <button
-                key={i}
-                onMouseEnter={() => setActiveImg(i)}
-                onClick={(e) => { e.stopPropagation(); setActiveImg(i); }}
-                style={{
-                  width: i === activeImg ? 16 : 6, height: 6, borderRadius: 4,
-                  background: i === activeImg ? '#22c55e' : 'rgba(255,255,255,0.6)',
-                  border: 'none', padding: 0, cursor: 'pointer',
-                  transition: 'width 0.2s, background 0.2s',
+                type="button"
+                className="catalog-clear-filters"
+                onClick={() => {
+                  onClear();
+                  setMoreOpen(false);
                 }}
-              />
-            ))}
-          </div>
-        )}
-
-        {/* Image count badge */}
-        {imgs.length > 1 && (
-          <span
-            style={{
-              position: 'absolute', top: 10, left: 10,
-              background: 'rgba(0,0,0,0.55)', color: '#fff',
-              fontSize: 9, fontWeight: 700, padding: '3px 7px',
-              borderRadius: 20, backdropFilter: 'blur(6px)',
-            }}
-          >
-            📷 {imgs.length}
-          </span>
-        )}
-
-        {/* Unit badge top-right */}
-        <span
-          style={{
-            position: 'absolute', top: 10, right: 10,
-            background: 'rgba(0,0,0,0.55)', color: '#fff',
-            fontSize: 10, fontWeight: 700, padding: '3px 8px',
-            borderRadius: 20, backdropFilter: 'blur(6px)', letterSpacing: '0.04em',
-          }}
-        >
-          {item.unitOfIssue}
-        </span>
-
-        {/* Min-stock warning */}
-        {item.minStockLevel > 0 && (
-          <span
-            style={{
-              position: 'absolute', top: 10, left: 10,
-              background: 'rgba(234,179,8,0.9)', color: '#78350f',
-              fontSize: 9, fontWeight: 700, padding: '3px 8px', borderRadius: 20,
-            }}
-          >
-            ⚠ Min: {item.minStockLevel}
-          </span>
-        )}
-      </div>
-
-      {/* Content */}
-      <div style={{ padding: '14px 14px 12px', display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
-        <div
-          style={{
-            fontSize: 13, fontWeight: 700, color: 'var(--text-dark)', lineHeight: 1.35,
-            display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
-          }}
-        >
-          {item.nomenclature}
-        </div>
-
-        <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace', letterSpacing: '0.04em' }}>
-          {item.ledgerFolio}
-        </div>
-
-        {item.description && (
-          <div
-            style={{
-              fontSize: 11, color: 'var(--text-body)', lineHeight: 1.5, overflow: 'hidden',
-              display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', marginTop: 2,
-            }}
-          >
-            {item.description}
-          </div>
-        )}
-
-        <div style={{ marginTop: 'auto', paddingTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span
-            style={{
-              fontSize: 11, fontWeight: 600, padding: '3px 10px', borderRadius: 20,
-              background: '#dcfce7', color: '#15803d', border: '1px solid #bbf7d0',
-            }}
-          >
-            {item.unitOfIssue}
-          </span>
-          <span style={{ fontSize: 11, color: '#22c55e', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 3 }}>
-            View Details <ChevronRight size={13} />
-          </span>
-        </div>
+              >
+                Clear filters
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </motion.div>
   );
 };
 
-/* ─── Detail Drawer ──────────────────────────────────────────────── */
-const ItemDetailDrawer = ({ item, onClose }) => {
-  const [activeImg, setActiveImg] = useState(0);
-  const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [lightboxIndex, setLightboxIndex] = useState(0);
-
-  const imgs = item?.images || [];
+const CatalogTabs = ({
+  activeTab,
+  onTabChange,
+  tabs,
+  searchOpen,
+  search,
+  onSearchToggle,
+  onSearchChange,
+  onSearchClear,
+  sort,
+  onSortChange,
+  view,
+  onViewChange,
+  reduceMotion,
+}) => {
+  const searchRef = useRef(null);
 
   useEffect(() => {
-    const handleKey = (e) => {
-      if (e.key === 'Escape' && !lightboxOpen) onClose();
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [onClose, lightboxOpen]);
+    if (searchOpen) searchRef.current?.focus();
+  }, [searchOpen]);
 
-  if (!item) return null;
-
-  const handleOpenLightbox = (index = 0) => {
-    setLightboxIndex(index);
-    setLightboxOpen(true);
-  };
-
-  const handlePrevImg = (e) => {
-    e?.stopPropagation();
-    if (imgs.length <= 1) return;
-    setActiveImg((prev) => (prev === 0 ? imgs.length - 1 : prev - 1));
-  };
-
-  const handleNextImg = (e) => {
-    e?.stopPropagation();
-    if (imgs.length <= 1) return;
-    setActiveImg((prev) => (prev === imgs.length - 1 ? 0 : prev + 1));
-  };
 
   return (
-    <>
-      {/* Backdrop */}
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        onClick={onClose}
-        style={{
-          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)',
-          backdropFilter: 'blur(6px)', zIndex: 1050,
-        }}
-      />
-
-      {/* Panel */}
-      <motion.div
-        initial={{ x: '100%', opacity: 0 }}
-        animate={{ x: 0, opacity: 1 }}
-        exit={{ x: '100%', opacity: 0 }}
-        transition={{ type: 'spring', damping: 28, stiffness: 300 }}
-        style={{
-          position: 'fixed', top: 0, right: 0, bottom: 0,
-          width: '100%', maxWidth: 520,
-          background: 'var(--bg-card)', overflowY: 'auto',
-          display: 'flex', flexDirection: 'column',
-          boxShadow: '-8px 0 40px rgba(0,0,0,0.22)', zIndex: 1051,
-        }}
-      >
-        {/* Header */}
-        <div
-          style={{
-            display: 'flex', alignItems: 'center', gap: 12,
-            padding: '20px 24px 16px', borderBottom: '1px solid var(--border-color)',
-            position: 'sticky', top: 0, background: 'var(--bg-card)', zIndex: 10,
-          }}
-        >
+    <motion.section
+      className="catalog-toolbar"
+      initial={{ opacity: 0, y: reduceMotion ? 0 : 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: staggerBase * 2, duration: 0.28 }}
+      aria-label="Catalog tabs and sorting"
+    >
+      <div className="catalog-tabs" role="tablist" aria-label="Catalog item views">
+        {tabs.map((tab) => (
           <button
-            onClick={onClose}
-            style={{
-              background: 'var(--bg-elevated)', border: '1px solid var(--border-color)',
-              borderRadius: 10, width: 36, height: 36, display: 'flex',
-              alignItems: 'center', justifyContent: 'center',
-              cursor: 'pointer', color: 'var(--text-body)', flexShrink: 0,
-            }}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            disabled={tab.count === null}
+            className={`catalog-tab${activeTab === tab.id ? ' is-active' : ''}`}
+            key={tab.id}
+            onClick={() => onTabChange(tab.id)}
           >
-            <ArrowLeft size={18} />
-          </button>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-              Nomenclature Item
-            </div>
-            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-dark)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {item.nomenclature}
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: 6, borderRadius: 8 }}
-          >
-            <X size={20} />
-          </button>
-        </div>
-
-        {/* ── Image Hero Area with Carousel & Zoom ── */}
-        <div
-          className="item-hero-image-bg"
-          style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            padding: '24px 24px 18px', position: 'relative',
-            flexDirection: 'column', gap: 12, minHeight: 260,
-          }}
-        >
-          {/* Top badges on hero */}
-          <div
-            style={{
-              position: 'absolute', top: 14, left: 16, right: 16,
-              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-              zIndex: 3, pointerEvents: 'none',
-            }}
-          >
-            {imgs.length > 0 ? (
-              <span
-                style={{
-                  background: 'rgba(0,0,0,0.65)', color: '#fff',
-                  fontSize: 11, fontWeight: 700, padding: '4px 10px',
-                  borderRadius: 20, backdropFilter: 'blur(8px)',
-                  display: 'flex', alignItems: 'center', gap: 5,
-                }}
-              >
-                <ImageIcon size={13} />
-                {activeImg + 1} / {imgs.length}
-              </span>
+            <span>{tab.label}</span>
+            <span className="catalog-tab-count">
+              (<RollingCount value={tab.count ?? '\u2014'} reduceMotion={reduceMotion} />)
+            </span>
+            {activeTab === tab.id && (reduceMotion ? (
+              <span className="catalog-tab-underline" />
             ) : (
-              <span />
-            )}
+              <motion.span
+                className="catalog-tab-underline"
+                layoutId="catalog-active-tab"
+                transition={snappy}
+              />
+            ))}
+          </button>
+        ))}
+      </div>
 
-            {imgs.length > 0 && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleOpenLightbox(activeImg);
-                }}
-                style={{
-                  pointerEvents: 'auto',
-                  background: 'rgba(0,0,0,0.65)', color: '#fff',
-                  border: '1px solid rgba(255,255,255,0.2)',
-                  fontSize: 11, fontWeight: 700, padding: '4px 10px',
-                  borderRadius: 20, backdropFilter: 'blur(8px)',
-                  display: 'flex', alignItems: 'center', gap: 5,
-                  cursor: 'pointer',
-                }}
-                title="Click to view all photos in fullscreen"
-              >
-                <Maximize2 size={12} />
-                View Fullscreen
+      <div className="catalog-toolbar-actions">
+        <div className={`catalog-search-control${searchOpen ? ' is-open' : ''}`}>
+          <motion.div
+            className="catalog-search-field"
+            initial={false}
+            inert={!searchOpen}
+            animate={{ opacity: searchOpen ? 1 : 0 }}
+            transition={reduceMotion ? reducedTransition : snappy}
+          >
+            <input
+              ref={searchRef}
+              type="search"
+              value={search}
+              onChange={(event) => onSearchChange(event.target.value)}
+              placeholder="Name or ledger folio"
+              aria-label="Search by item name or ledger folio"
+              tabIndex={searchOpen ? 0 : -1}
+            />
+            {search && (
+              <button type="button" onClick={onSearchClear} aria-label="Clear search">
+                <X size={15} />
               </button>
             )}
-          </div>
-
-          {/* Main image container */}
-          <div
-            onClick={() => imgs.length > 0 && handleOpenLightbox(activeImg)}
-            style={{
-              width: '100%',
-              height: 220,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              position: 'relative',
-              cursor: imgs.length > 0 ? 'zoom-in' : 'default',
-              borderRadius: 14,
-            }}
-            title={imgs.length > 0 ? 'Click to open fullscreen gallery' : ''}
+          </motion.div>
+          <button
+            type="button"
+            className="catalog-icon-button"
+            onClick={onSearchToggle}
+            aria-label={searchOpen ? 'Close search' : 'Open search'}
+            aria-expanded={searchOpen}
           >
-            {imgs.length > 0 ? (
-              <>
-                <motion.img
-                  key={activeImg}
-                  initial={{ scale: 0.94, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  transition={{ duration: 0.22 }}
-                  src={imgs[activeImg]?.url}
-                  alt={item.nomenclature}
-                  style={{
-                    maxWidth: '100%',
-                    maxHeight: '100%',
-                    objectFit: 'contain',
-                    borderRadius: 12,
-                    boxShadow: '0 8px 28px rgba(0,0,0,0.12)',
-                  }}
-                />
-
-                {/* Left arrow on main image */}
-                {imgs.length > 1 && (
-                  <button
-                    onClick={handlePrevImg}
-                    style={{
-                      position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)',
-                      width: 34, height: 34, borderRadius: '50%',
-                      background: 'rgba(0,0,0,0.55)', border: '1px solid rgba(255,255,255,0.2)',
-                      color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      cursor: 'pointer', backdropFilter: 'blur(6px)', zIndex: 4,
-                    }}
-                    title="Previous photo"
-                  >
-                    <ChevronLeft size={18} />
-                  </button>
-                )}
-
-                {/* Right arrow on main image */}
-                {imgs.length > 1 && (
-                  <button
-                    onClick={handleNextImg}
-                    style={{
-                      position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)',
-                      width: 34, height: 34, borderRadius: '50%',
-                      background: 'rgba(0,0,0,0.55)', border: '1px solid rgba(255,255,255,0.2)',
-                      color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      cursor: 'pointer', backdropFilter: 'blur(6px)', zIndex: 4,
-                    }}
-                    title="Next photo"
-                  >
-                    <ChevronRight size={18} />
-                  </button>
-                )}
-
-                {/* Bottom hover hint pill */}
-                <div
-                  style={{
-                    position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)',
-                    background: 'rgba(0, 0, 0, 0.65)', color: '#fff',
-                    fontSize: 10, fontWeight: 600, padding: '3px 10px',
-                    borderRadius: 16, backdropFilter: 'blur(6px)',
-                    display: 'flex', alignItems: 'center', gap: 4, pointerEvents: 'none',
-                  }}
-                >
-                  <ZoomIn size={11} /> Click to expand
-                </div>
-              </>
-            ) : (
-              <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
-                <ItemPlaceholder nomenclature={item.nomenclature} size={160} />
-              </motion.div>
-            )}
-          </div>
-
-          {/* Thumbnail strip (shown when >1 image) */}
-          {imgs.length > 1 && (
-            <div
-              style={{
-                display: 'flex', gap: 8, justifyContent: 'center',
-                alignItems: 'center', flexWrap: 'nowrap', overflowX: 'auto',
-                maxWidth: '100%', padding: '4px 6px',
-              }}
-            >
-              {imgs.map((img, i) => (
-                <button
-                  key={i}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveImg(i);
-                  }}
-                  style={{
-                    width: 50, height: 50, borderRadius: 8, overflow: 'hidden', flexShrink: 0,
-                    border: i === activeImg ? '2.5px solid #22c55e' : '2px solid rgba(0,0,0,0.15)',
-                    padding: 0, cursor: 'pointer', background: '#fff',
-                    boxShadow: i === activeImg ? '0 0 0 3px rgba(34,197,94,0.3)' : 'none',
-                    transform: i === activeImg ? 'scale(1.05)' : 'scale(1)',
-                    transition: 'all 0.18s ease',
-                  }}
-                  title={`View photo ${i + 1}`}
-                >
-                  <img src={img.url} alt={`Thumb ${i + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                </button>
-              ))}
-            </div>
-          )}
+            {searchOpen ? <X size={20} /> : <Search size={21} />}
+          </button>
         </div>
 
-        {/* Content body */}
-        <div style={{ padding: '24px 24px 32px', display: 'flex', flexDirection: 'column', gap: 22 }}>
+        <CatalogDropdown label="Sort by" sort options={sortOptions} value={sort} onChange={onSortChange} />
 
-          {/* Name + badges */}
-          <div>
-            <h2 style={{ fontSize: 20, fontWeight: 800, color: 'var(--text-dark)', lineHeight: 1.3, marginBottom: 8 }}>
-              {item.nomenclature}
-            </h2>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 12, padding: '4px 12px', borderRadius: 20, background: '#dcfce7', color: '#15803d', fontWeight: 700, border: '1px solid #bbf7d0' }}>
-                {item.unitOfIssue}
-              </span>
-              <span style={{ fontSize: 12, padding: '4px 12px', borderRadius: 20, background: '#eff6ff', color: '#1d4ed8', fontWeight: 600, border: '1px solid #bfdbfe', fontFamily: 'monospace' }}>
-                {item.ledgerFolio}
-              </span>
-              <span style={{
-                fontSize: 12, padding: '4px 12px', borderRadius: 20,
-                background: item.isActive ? '#dcfce7' : '#fee2e2',
-                color: item.isActive ? '#15803d' : '#b91c1c',
-                fontWeight: 700, border: `1px solid ${item.isActive ? '#bbf7d0' : '#fecaca'}`,
-                display: 'flex', alignItems: 'center', gap: 4,
-              }}>
-                {item.isActive ? <CheckCircle size={11} /> : <X size={11} />}
-                {item.isActive ? 'Active' : 'Inactive'}
-              </span>
-            </div>
-          </div>
+        <div className="catalog-view-toggle" role="group" aria-label="Catalog layout">
+          <button
+            type="button"
+            className={view === 'grid' ? 'is-active' : ''}
+            aria-label="Grid view"
+            aria-pressed={view === 'grid'}
+            onClick={() => onViewChange('grid')}
+          >
+            <Grid2X2 size={20} />
+          </button>
+          <button
+            type="button"
+            className={view === 'list' ? 'is-active' : ''}
+            aria-label="List view"
+            aria-pressed={view === 'list'}
+            onClick={() => onViewChange('list')}
+          >
+            <List size={21} />
+          </button>
+        </div>
+      </div>
+    </motion.section>
+  );
+};
 
-          {/* Stat pills */}
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <StatPill icon={Ruler} label="Unit of Issue" value={item.unitOfIssue} color="#22c55e" />
-            <StatPill icon={AlertTriangle} label="Min. Alert Stock" value={`${item.minStockLevel ?? 0} units`} color="#f59e0b" />
-          </div>
+const ItemCard = forwardRef(function ItemCard({
+  item,
+  index,
+  arriving,
+  selected,
+  onSelect,
+  onManage,
+  onEdit,
+  reduceMotion,
+  listView,
+}, ref) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const image = item.images?.[0]?.url;
+  const cardRef = useRef(null);
+  useImperativeHandle(ref, () => cardRef.current, []);
 
-          {/* ── All Uploaded Images Section ── */}
-          <div>
-            <div style={{
-              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-              marginBottom: 10,
-            }}>
-              <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)' }}>
-                Uploaded Images ({imgs.length})
-              </div>
-              {imgs.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => handleOpenLightbox(0)}
-                  style={{
-                    background: 'none', border: 'none',
-                    color: '#22c55e', fontSize: 12, fontWeight: 700,
-                    cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4,
-                    padding: '2px 6px',
-                  }}
-                >
-                  <Eye size={13} /> View All Fullsize
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const closeMenu = (event) => {
+      if (!cardRef.current?.contains(event.target)) setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', closeMenu);
+    return () => document.removeEventListener('pointerdown', closeMenu);
+  }, [menuOpen]);
+
+  const desktopOffset = listView ? 0 : Math.min(200, window.innerWidth * 0.14);
+  const cardVariants = reduceMotion
+    ? {
+      hidden: { opacity: 0 },
+      visible: { opacity: 1 },
+    }
+    : {
+      hidden: { opacity: 0, y: 14, scale: 0.985 },
+      visible: { opacity: 1, y: 0, scale: 1 },
+    };
+
+  return (
+    <motion.article
+      ref={cardRef}
+      className={`catalog-item-card${selected ? ' is-selected' : ''}${listView ? ' is-list' : ''}`}
+      layout={!reduceMotion}
+      variants={cardVariants}
+      initial={arriving && !reduceMotion ? { x: desktopOffset, y: -105, rotate: -5, opacity: 0, scale: 1.04 } : 'hidden'}
+      animate={arriving && !reduceMotion ? {
+        x: [desktopOffset, desktopOffset * 0.75, 0], y: [-105, -12, 0], rotate: [-5, -2, 0],
+        opacity: [0, 1, 1], scale: [1.04, 1.03, 1],
+      } : 'visible'}
+      style={arriving ? { zIndex: 6 } : undefined}
+      exit={{ opacity: 0, scale: reduceMotion ? 1 : 0.97, transition: { duration: 0.15 } }}
+      transition={{
+        ...(reduceMotion ? reducedTransition : glide),
+        delay: reduceMotion ? 0 : arriving ? 0.12 : Math.min(index, 7) * 0.065,
+        ...(arriving && !reduceMotion ? {
+          duration: 0.62, times: [0, 0.42, 1], ease: ['easeOut', [0.22, 1, 0.36, 1]],
+        } : {}),
+        layout: reduceMotion ? reducedTransition : glide,
+      }}
+      whileHover={reduceMotion ? undefined : { y: -4, transition: snappy }}
+      whileTap={reduceMotion ? undefined : { scale: 0.98, transition: snappy }}
+      onClick={() => onSelect(item)}
+      onKeyDown={(event) => {
+        if (menuOpen && event.key === 'Escape') {
+          event.stopPropagation();
+          setMenuOpen(false);
+        }
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          onSelect(item);
+        }
+      }}
+      tabIndex={0}
+      aria-label={`View details for ${item.nomenclature}`}
+    >
+      {selected && (reduceMotion ? (
+        <span className="catalog-selection-ring" aria-hidden="true" />
+      ) : (
+        <motion.span
+          className="catalog-selection-ring"
+          layoutId="catalog-selected-ring"
+          transition={snappy}
+          aria-hidden="true"
+        />
+      ))}
+      <div className="catalog-card-topline">
+        <span className="catalog-unit-badge">
+          {item.unitOfIssue}
+        </span>
+        <button
+          type="button"
+          className={`catalog-card-menu-trigger${menuOpen ? ' is-open' : ''}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            setMenuOpen((open) => !open);
+          }}
+          aria-label={`Actions for ${item.nomenclature}`}
+          aria-expanded={menuOpen}
+        >
+          <MoreVertical size={19} />
+        </button>
+        <AnimatePresence>
+          {menuOpen && (
+            <motion.div
+              className="catalog-card-menu"
+              initial={{ opacity: 0, scale: reduceMotion ? 1 : 0.95, y: reduceMotion ? 0 : -3 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: reduceMotion ? 1 : 0.97, y: reduceMotion ? 0 : -3 }}
+              transition={{ duration: 0.14 }}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <button type="button" onClick={() => { setMenuOpen(false); onSelect(item); }}>
+                <Package size={14} /> View Details
+              </button>
+              {onEdit && (
+                <button type="button" onClick={() => { setMenuOpen(false); onEdit(item); }}>
+                  <Pencil size={14} /> Edit Item
                 </button>
               )}
-            </div>
-
-            {imgs.length > 0 ? (
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(95px, 1fr))',
-                  gap: 10,
-                  background: 'var(--bg-elevated)',
-                  borderRadius: 12,
-                  padding: 12,
-                  border: '1px solid var(--border-color)',
-                }}
-              >
-                {imgs.map((img, idx) => (
-                  <div
-                    key={idx}
-                    onClick={() => handleOpenLightbox(idx)}
-                    style={{
-                      position: 'relative',
-                      aspectRatio: '1 / 1',
-                      borderRadius: 10,
-                      overflow: 'hidden',
-                      border: idx === activeImg ? '2px solid #22c55e' : '1.5px solid var(--border-color)',
-                      boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
-                      cursor: 'pointer',
-                      background: '#111',
-                    }}
-                    title={`Click to view Photo #${idx + 1} full size`}
-                  >
-                    <img
-                      src={img.url}
-                      alt={`Photo ${idx + 1}`}
-                      style={{
-                        width: '100%',
-                        height: '100%',
-                        objectFit: 'cover',
-                        transition: 'transform 0.25s ease',
-                      }}
-                      onMouseEnter={(e) => (e.currentTarget.style.transform = 'scale(1.08)')}
-                      onMouseLeave={(e) => (e.currentTarget.style.transform = 'scale(1)')}
-                    />
-                    <div
-                      style={{
-                        position: 'absolute',
-                        bottom: 4,
-                        right: 4,
-                        background: 'rgba(0,0,0,0.65)',
-                        color: '#fff',
-                        fontSize: 9,
-                        fontWeight: 700,
-                        padding: '1px 5px',
-                        borderRadius: 4,
-                        backdropFilter: 'blur(4px)',
-                      }}
-                    >
-                      #{idx + 1}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 10, padding: '14px 16px',
-                  borderRadius: 12, border: '1.5px dashed var(--border-color)',
-                  color: 'var(--text-muted)', fontSize: 13,
-                }}
-              >
-                <ImageIcon size={16} />
-                No uploaded photos for this item.
-              </div>
-            )}
-          </div>
-
-          {/* Description */}
-          {item.description ? (
-            <div>
-              <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)', marginBottom: 8 }}>
-                Description / Technical Specifications
-              </div>
-              <div style={{
-                fontSize: 13, color: 'var(--text-body)', lineHeight: 1.7,
-                background: 'var(--bg-elevated)', borderRadius: 12, padding: '14px 16px',
-                border: '1px solid var(--border-color)',
-              }}>
-                {item.description}
-              </div>
-            </div>
-          ) : (
-            <div style={{
-              display: 'flex', alignItems: 'center', gap: 10, padding: '14px 16px',
-              borderRadius: 12, border: '1.5px dashed var(--border-color)',
-              color: 'var(--text-muted)', fontSize: 13,
-            }}>
-              <ImageIcon size={16} />
-              No technical specifications provided.
-            </div>
+              <button type="button" onClick={() => { setMenuOpen(false); onManage(item); }}>
+                <BookOpen size={14} /> Open Item Master
+              </button>
+            </motion.div>
           )}
+        </AnimatePresence>
+      </div>
 
-          {/* Meta table */}
-          <div>
-            <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)', marginBottom: 10 }}>
-              Catalog Information
-            </div>
-            <div style={{ borderRadius: 12, border: '1px solid var(--border-color)', overflow: 'hidden', background: 'var(--bg-elevated)' }}>
-              {[
-                { label: 'Ledger Folio No.', value: item.ledgerFolio, mono: true },
-                { label: 'Unit of Issue', value: item.unitOfIssue },
-                { label: 'Min. Stock Warning', value: `${item.minStockLevel ?? 0} units` },
-                { label: 'Status', value: item.isActive ? 'Active' : 'Inactive' },
-                {
-                  label: 'Added On',
-                  value: item.createdAt
-                    ? new Date(item.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
-                    : '—',
-                },
-                {
-                  label: 'Last Updated',
-                  value: item.updatedAt
-                    ? new Date(item.updatedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
-                    : '—',
-                },
-              ].map((row, i, arr) => (
-                <div
-                  key={row.label}
-                  style={{
-                    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                    padding: '11px 16px',
-                    borderBottom: i < arr.length - 1 ? '1px solid var(--border-color)' : 'none',
-                    gap: 12,
-                  }}
-                >
-                  <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600, flexShrink: 0 }}>{row.label}</span>
-                  <span style={{
-                    fontSize: 13, fontWeight: 700, color: 'var(--text-dark)', textAlign: 'right',
-                    fontFamily: row.mono ? 'monospace' : undefined,
-                  }}>
-                    {row.value}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
+      <div className="catalog-card-media">
+        {image ? (
+          <motion.img
+            src={image}
+            alt={item.nomenclature}
+            loading="lazy"
+            decoding="async"
+          />
+        ) : (
+          <ItemPlaceholder name={item.nomenclature} />
+        )}
+      </div>
+
+      <div className="catalog-card-content">
+        <h2 title={item.nomenclature}>{item.nomenclature}</h2>
+        <div className="catalog-card-meta catalog-card-folio">
+          <Tag size={16} aria-hidden="true" />
+          <span title={item.ledgerFolio}>
+            <span className="visually-hidden">Ledger folio number </span>
+            {item.ledgerFolio}
+          </span>
         </div>
-      </motion.div>
+        <div className="catalog-card-meta catalog-min-stock">
+          <Layers size={16} aria-hidden="true" />
+          <span>
+            Minimum Stock&nbsp;<strong>{Math.max(0, Number(item.minStockLevel) || 0)}</strong>
+          </span>
+        </div>
+      </div>
+    </motion.article>
+  );
+});
 
-      {/* Fullscreen Lightbox for all uploaded images */}
+const AccordionSection = ({ id, title, subtitle, icon: Icon, open, onToggle, children, reduceMotion }) => (
+  <section className="catalog-accordion-section">
+    <button
+      type="button"
+      className="catalog-accordion-trigger"
+      onClick={onToggle}
+      aria-expanded={open}
+      aria-controls={`catalog-accordion-${id}`}
+    >
+      <span className="catalog-accordion-icon"><Icon size={17} aria-hidden="true" /></span>
+      <span className="catalog-accordion-copy">
+        <strong>{title}</strong>
+        <span>{subtitle}</span>
+      </span>
+      <motion.span
+        className="catalog-accordion-chevron"
+        animate={{ rotate: open && !reduceMotion ? 180 : 0 }}
+        transition={reduceMotion ? reducedTransition : snappy}
+      >
+        <ChevronDown size={16} aria-hidden="true" />
+      </motion.span>
+    </button>
+    <AnimatePresence initial={false}>
+      {open && (
+        <motion.div
+          id={`catalog-accordion-${id}`}
+          className="catalog-accordion-content"
+          initial={{ y: reduceMotion ? 0 : -5, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={reducedTransition}
+        >
+          <div>{children}</div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  </section>
+);
+
+const ItemDetailsPanel = ({ item, onClose, onManage, onEdit, editing, reduceMotion }) => {
+  const [activeImage, setActiveImage] = useState(0);
+  const [openSection, setOpenSection] = useState('');
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const images = item.images || [];
+  const description = String(item.description || '').trim();
+
+  useEffect(() => {
+    const handleEscape = (event) => {
+      if (event.key === 'Escape' && !lightboxOpen && !editing && !event.defaultPrevented) onClose();
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [lightboxOpen, editing, onClose]);
+
+  return (
+    <motion.div className="catalog-panel-content"
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.18 }}>
+      <div className="catalog-details-heading">
+        <h2 className="dashboard-table-title">Item Details</h2>
+        <button type="button" onClick={onClose} aria-label="Close item details">
+          <X size={18} />
+        </button>
+      </div>
+
+      <div className="catalog-detail-product">
+        <div className="catalog-detail-title-row">
+          <div>
+            <h3>{item.nomenclature}</h3>
+            <span className="catalog-detail-folio"><Tag size={12} /> {item.ledgerFolio}</span>
+          </div>
+          <StockBadge item={item} />
+        </div>
+
+        <button
+          type="button"
+          className="catalog-detail-image"
+          onClick={() => images.length > 0 && setLightboxOpen(true)}
+          aria-label={images.length > 0 ? 'Open item photo gallery' : undefined}
+          disabled={images.length === 0}
+        >
+          <AnimatePresence initial={false}>
+            {images[activeImage]?.url ? (
+              <motion.img
+                key={images[activeImage].url}
+                loading="lazy"
+                src={images[activeImage].url}
+                alt={item.nomenclature}
+                initial={{ opacity: 0, scale: reduceMotion ? 1 : 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.22, ease: 'easeOut' }}
+              />
+            ) : (
+              <motion.div
+                key="catalog-detail-placeholder"
+                className="catalog-detail-placeholder"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+              >
+                <ItemPlaceholder name={item.nomenclature} />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </button>
+
+        {images.length > 0 && (
+          <div className="catalog-thumbnails" aria-label="Item photos">
+            {images.map((image, index) => (
+              <button
+                type="button"
+                key={`${image.url}-${index}`}
+                className={index === activeImage ? 'is-active' : ''}
+                onClick={() => setActiveImage(index)}
+                aria-label={`Show photo ${index + 1}`}
+                aria-pressed={index === activeImage}
+              >
+                <motion.img
+                  loading="lazy"
+                  src={image.url}
+                  alt=""
+                  initial={false}
+                  animate={{ opacity: index === activeImage ? 1 : 0.72 }}
+                  transition={reduceMotion ? reducedTransition : soft}
+                />
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="catalog-detail-stats">
+        <div>
+          <span className="catalog-stat-icon"><Ruler size={16} /></span>
+          <span><small>Unit</small><strong>{item.unitOfIssue}</strong></span>
+        </div>
+        <div>
+          <span className="catalog-stat-icon"><Layers size={16} /></span>
+          <span><small>Min Stock</small><strong>{Math.max(0, Number(item.minStockLevel) || 0)}</strong></span>
+        </div>
+        <div>
+          <span className="catalog-stat-icon"><Package size={16} /></span>
+          <span><small>Available</small><strong>{item.availableStock ?? '\u2014'}</strong></span>
+        </div>
+      </div>
+
+      <div className="catalog-accordions">
+        {description && (
+          <AccordionSection
+            id="description"
+            title="Description"
+            subtitle="Full item description"
+            icon={FileText}
+            open={openSection === 'description'}
+            onToggle={() => setOpenSection((current) => current === 'description' ? '' : 'description')}
+            reduceMotion={reduceMotion}
+          >
+            <p>{description}</p>
+          </AccordionSection>
+        )}
+        <AccordionSection
+          id="ledger"
+          title="Ledger Info"
+          subtitle="Folio and unit"
+          icon={BookOpen}
+          open={openSection === 'ledger'}
+          onToggle={() => setOpenSection((current) => current === 'ledger' ? '' : 'ledger')}
+          reduceMotion={reduceMotion}
+        >
+          <dl className="catalog-detail-definition-list">
+            <div><dt>Ledger folio</dt><dd>{item.ledgerFolio}</dd></div>
+            <div><dt>Unit of issue</dt><dd>{item.unitOfIssue}</dd></div>
+          </dl>
+        </AccordionSection>
+        <AccordionSection
+          id="stock"
+          title="Stock"
+          subtitle="Available and minimum levels"
+          icon={Layers}
+          open={openSection === 'stock'}
+          onToggle={() => setOpenSection((current) => current === 'stock' ? '' : 'stock')}
+          reduceMotion={reduceMotion}
+        >
+          <dl className="catalog-detail-definition-list">
+            <div><dt>Available stock</dt><dd>{item.availableStock ?? '\u2014'} {item.unitOfIssue}</dd></div>
+            <div><dt>Minimum stock</dt><dd>{Math.max(0, Number(item.minStockLevel) || 0)} {item.unitOfIssue}</dd></div>
+          </dl>
+        </AccordionSection>
+      </div>
+
+      <div className="catalog-detail-actions">
+        <button type="button" className="catalog-primary-button" onClick={() => (onEdit || onManage)(item)}>
+          {onEdit ? <><Pencil size={15} /> Edit Item</> : <><BookOpen size={15} /> Open Item Master</>}
+        </button>
+      </div>
+
       <ImageLightbox
         isOpen={lightboxOpen}
-        images={imgs}
-        initialIndex={lightboxIndex}
+        images={images}
+        initialIndex={activeImage}
         title={item.nomenclature}
         subtitle={item.ledgerFolio}
         onClose={() => setLightboxOpen(false)}
       />
-    </>
+    </motion.div>
   );
 };
 
-/* ─── Main Page ──────────────────────────────────────────────────── */
-const UNIT_FILTERS = ['All', ...Object.values(ITEM_UNITS)];
+function DetailsLayer({ desktop, children }) {
+  return desktop ? children : createPortal(children, document.body);
+}
 
 const ItemsCatalog = () => {
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { user } = useSelector((state) => state.auth);
+  const navigate = useNavigate();
+  const reduceMotion = useReducedMotion();
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [unitFilter, setUnitFilter] = useState('All');
-  const [selectedItem, setSelectedItem] = useState(null);
-  const [viewMode, setViewMode] = useState('grid');
-  const [totalCount, setTotalCount] = useState(0);
-
-  // Debounce search input
+  const [minimum, setMinimum] = useState('all');
+  const [photos, setPhotos] = useState('all');
+  const [describedOnly, setDescribedOnly] = useState(false);
+  const [activeTab, setActiveTab] = useState('all');
+  const [sort, setSort] = useState('newest');
+  const [view, setView] = useState('grid');
+  // Undefined follows the initial desktop preview. Null means explicitly dismissed.
+  const [selection, setSelectedItem] = useState();
+  const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1150px)').matches);
+  const [arrivingId, setArrivingId] = useState(null);
+  const gridRef = useRef(null);
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(search), 350);
-    return () => clearTimeout(t);
+    const media = window.matchMedia('(min-width: 1150px)');
+    const update = () => setDesktop(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  useEffect(() => {
+    if (!arrivingId) return;
+    gridRef.current?.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'instant' : 'smooth' });
+    const timer = window.setTimeout(() => setArrivingId(null), 900);
+    return () => window.clearTimeout(timer);
+  }, [arrivingId, reduceMotion]);
+  const [notice, setNotice] = useState('');
+  const client = useQueryClient();
+  const isMaster = user?.role === USER_ROLES.MASTER;
+  const { editor, modalOpen, handleOpenAdd, handleOpenEdit } = useItemEditor((saved, created) => {
+    setSelectedItem(created && !desktop ? null : saved);
+    if (created) {
+      setArrivingId(saved._id);
+      setDebouncedSearch('');
+      client.setQueryData(['catalog-items', user._id, user.role, ''], previous =>
+        previous && [saved, ...previous.filter(item => item._id !== saved._id)]
+      );
+      clearFilters();
+      setSort('newest');
+      setSearch('');
+    }
+    setNotice(created ? saved.nomenclature + ' added to the catalog' : 'Item updated');
+    client.invalidateQueries({ queryKey: ['catalog-items'] });
+    client.invalidateQueries({ queryKey: ['catalog-stock'] });
+    client.invalidateQueries({ queryKey: ['register', user?._id, user?.role, '/items'] });
+  }, { catalog: true });
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(''), 2800);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => setDebouncedSearch(search), 350);
+    return () => window.clearTimeout(timeoutId);
   }, [search]);
 
-  const fetchItems = async () => {
-    try {
-      setLoading(true);
-      const res = await api.get('/items', { params: { search: debouncedSearch, limit: 200 } });
-      if (res.data.success) {
-        setItems(res.data.data.items);
-        setTotalCount(res.data.data.pagination?.total ?? res.data.data.items.length);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const {
+    data: catalogData,
+    isPending: loading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ['catalog-items', user?._id, user?.role, debouncedSearch],
+    enabled: Boolean(user?._id),
+    queryFn: ({ signal }) => fetchAllItems(debouncedSearch, signal),
+    placeholderData: (previousData, previousQuery) => (
+      previousQuery?.queryKey[1] === user?._id && previousQuery?.queryKey[2] === user?.role
+        ? previousData
+        : undefined
+    ),
+    staleTime: 30_000,
+    retry: 1,
+  });
 
-  useEffect(() => { fetchItems(); }, [debouncedSearch]);
+  const stock = useQuery({
+    queryKey: ['catalog-stock', user?._id, user?.role],
+    enabled: Boolean(user?._id),
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const path = isMaster ? '/reports/consolidated' : '/reports/inventory/' + user._id;
+      const { data } = await api.get(path, { signal, timeout: 60000 });
+      const rows = isMaster ? data.data.report : data.data.inventory;
+      return new Map(rows.map(row => [row.item._id, isMaster ? row.totalQty : row.balance]));
+    },
+  });
+  const balances = stock.data;
+  const items = useMemo(() => (catalogData ?? EMPTY_ITEMS).map(item => ({
+    ...item, availableStock: balances?.get(item._id),
+  })), [catalogData, balances]);
+  const previewItem = selection === undefined
+    ? desktop && (items.find(item => item.images?.length) ?? items[0])
+    : selection && (items.find(item => item._id === selection._id) ?? {
+      ...selection, availableStock: balances?.get(selection._id),
+    });
+  const hasFilters = unitFilter !== 'All' || photos !== 'all' || describedOnly || minimum !== 'all';
+  const filteredItems = useMemo(() => items.filter((item) => (
+    (unitFilter === 'All' || item.unitOfIssue === unitFilter)
+    && (photos === 'all' || (photos === 'with') === Boolean(item.images?.length))
+    && (!describedOnly || item.description?.trim())
+    && (minimum !== 'set' || Number(item.minStockLevel) > 0)
+    && (minimum !== 'zero' || Number(item.minStockLevel) === 0)
+  )), [items, unitFilter, photos, describedOnly, minimum]);
+  const groups = useMemo(() => ({
+    all: filteredItems,
+    in: filteredItems.filter(item => item.availableStock > 0),
+    low: filteredItems.filter(item => item.availableStock != null && item.availableStock < item.minStockLevel),
+    out: filteredItems.filter(item => item.availableStock === 0),
+  }), [filteredItems]);
 
-  const filteredItems = unitFilter === 'All'
-    ? items
-    : items.filter((it) => it.unitOfIssue === unitFilter);
+  const tabs = [
+    { id: 'all', label: 'All Items', count: groups.all.length },
+    { id: 'in', label: 'In Stock', count: balances ? groups.in.length : null },
+    { id: 'low', label: 'Low Stock', count: balances ? groups.low.length : null },
+    ...(activeTab === 'out' ? [{ id: 'out', label: 'Out of Stock', count: balances ? groups.out.length : null }] : []),
+  ];
+  const visibleItems = useMemo(() => {
+    return [...groups[activeTab]].sort((a, b) => {
+      if (sort === 'available') return (b.availableStock ?? -1) - (a.availableStock ?? -1);
+      if (sort === 'name') return String(a.nomenclature).localeCompare(String(b.nomenclature));
+      if (sort === 'min-stock') return (Number(b.minStockLevel) || 0) - (Number(a.minStockLevel) || 0);
+      return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+    });
+  }, [groups, activeTab, sort]);
 
-  const hasImage = filteredItems.filter((i) => i.imageUrl).length;
+  const catalogPage = usePagination(visibleItems, JSON.stringify([debouncedSearch, unitFilter, photos, describedOnly, minimum, activeTab, sort]));
+  const selectedItem = visibleItems.length ? previewItem : null;
+  const stockUnavailable = stock.isError && !balances && activeTab !== 'all';
+  const selectItem = useCallback((item) => {
+    setSelectedItem(item);
+  }, []);
+
+  const openItemMaster = useCallback(() => {
+    navigate('/items');
+  }, [navigate]);
+
+  function clearFilters() {
+    setActiveTab('all');
+    setUnitFilter('All');
+    setPhotos('all');
+    setDescribedOnly(false);
+    setMinimum('all');
+  }
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-      style={{ minHeight: '100vh' }}
-    >
-      {/* ── Top Catalog Card (Banner + Filter Tabs) ── */}
-      <div
-        className="card-farm p-0 overflow-hidden"
-        style={{
-          borderRadius: 20,
-          border: '1px solid rgba(92, 123, 87, 0.3)',
-          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.35)',
-        }}
-      >
-        {/* ── Header Banner ── */}
-        <div
-          style={{
-            background: 'linear-gradient(135deg, var(--bg-sidebar) 0%, #1a4547 100%)',
-            padding: '28px 24px 24px',
-            position: 'relative',
-            overflow: 'hidden',
-            borderTopLeftRadius: 20,
-            borderTopRightRadius: 20,
-          }}
-        >
-          <div aria-hidden="true" style={{
-            position: 'absolute', top: -60, right: -60, width: 220, height: 220,
-            borderRadius: '50%', background: 'rgba(34,197,94,0.15)', filter: 'blur(60px)', pointerEvents: 'none',
-          }} />
-          <div style={{ position: 'relative', zIndex: 1 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
-              <div>
-                <h1 style={{ fontSize: 26, fontWeight: 900, color: '#fff', margin: 0, lineHeight: 1.2, letterSpacing: '-0.02em' }}>
-                  Items Catalog
-                </h1>
-                <p style={{ color: 'rgba(255,255,255,0.6)', margin: '6px 0 0', fontSize: 13 }}>
-                  {totalCount} nomenclature items in store ledger
-                  {hasImage > 0 && <> · {hasImage} with images</>}
-                </p>
-              </div>
+    <LayoutGroup id="catalog-redesign">
+      <div className="catalog-page">
+        <div className="catalog-shell">
+          <CatalogHeader onNewItem={isMaster ? handleOpenAdd : null} reduceMotion={reduceMotion} />
 
-              {/* View toggle */}
-              <div style={{ display: 'flex', background: 'rgba(255,255,255,0.1)', borderRadius: 10, padding: 3, gap: 2 }}>
-                {[{ mode: 'grid', icon: Grid3X3 }, { mode: 'list', icon: List }].map(({ mode, icon: Icon }) => (
-                  <button
-                    key={mode}
-                    onClick={() => setViewMode(mode)}
-                    style={{
-                      background: viewMode === mode ? '#fff' : 'none',
-                      border: 'none', borderRadius: 8, width: 36, height: 36,
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      cursor: 'pointer',
-                      color: viewMode === mode ? '#1a4547' : 'rgba(255,255,255,0.7)',
-                      transition: 'all 0.18s',
-                    }}
-                    title={`${mode} view`}
-                  >
-                    <Icon size={17} />
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Search bar */}
-            <div className="catalog-search-wrapper" style={{ marginTop: 18, position: 'relative' }}>
-              <Search size={18} className="catalog-search-icon" />
-              <input
-                type="text"
-                id="catalog-search"
-                className="catalog-search-input"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search by item name or ledger folio number..."
+          <div className={`catalog-body${selectedItem ? ' has-selection' : ''}`}>
+            <section ref={gridRef} className="catalog-results-column" aria-label="Catalog items">
+              <CatalogFilters
+                unit={unitFilter}
+                status={activeTab}
+                onStatusChange={setActiveTab}
+                onUnitChange={setUnitFilter}
+                minimum={minimum}
+                onMinimumChange={setMinimum}
+                photos={photos}
+                onPhotosChange={setPhotos}
+                describedOnly={describedOnly}
+                onDescribedOnlyChange={setDescribedOnly}
+                onClear={clearFilters}
+                hasFilters={hasFilters || activeTab !== 'all'}
+                reduceMotion={reduceMotion}
               />
-              {search && (
-                <button
-                  onClick={() => setSearch('')}
-                  className="catalog-search-clear"
-                  title="Clear search"
-                >
-                  <X size={13} />
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
 
-        {/* ── Category / Unit Filter Tabs ── */}
-        <div
-          style={{
-            background: 'var(--bg-card)', borderBottom: '1px solid var(--border-color)',
-            padding: '0 16px', overflowX: 'auto', scrollbarWidth: 'none',
-            display: 'flex', gap: 4, alignItems: 'center',
-            borderBottomLeftRadius: 20, borderBottomRightRadius: 20,
-          }}
-        >
-        {UNIT_FILTERS.map((unit) => (
-          <button
-            key={unit}
-            onClick={() => setUnitFilter(unit)}
-            style={{
-              flexShrink: 0, padding: '12px 16px', background: 'none', border: 'none',
-              borderBottom: unitFilter === unit ? '3px solid #22c55e' : '3px solid transparent',
-              color: unitFilter === unit ? '#22c55e' : 'var(--text-body)',
-              fontWeight: unitFilter === unit ? 700 : 500,
-              fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap', letterSpacing: '0.03em',
-              transition: 'all 0.15s',
-            }}
-          >
-            {unit}
-          </button>
-        ))}
-          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, padding: '8px 0', flexShrink: 0 }}>
-            <Filter size={13} style={{ color: 'var(--text-muted)' }} />
-            <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>
-              {filteredItems.length} items
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* ── Content Grid/List ── */}
-      <div style={{ padding: '20px 20px 60px' }}>
-        {loading ? (
-          <div style={{ display: 'grid', gridTemplateColumns: viewMode === 'grid' ? 'repeat(auto-fill, minmax(200px, 1fr))' : '1fr', gap: 16 }}>
-            {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="skeleton" style={{ borderRadius: 14, height: viewMode === 'grid' ? 280 : 90 }} />
-            ))}
-          </div>
-        ) : filteredItems.length === 0 ? (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
-            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '80px 20px', gap: 16, textAlign: 'center' }}
-          >
-            <div style={{ width: 80, height: 80, borderRadius: 20, background: 'linear-gradient(135deg, #f0fdf4, #dcfce7)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Package size={36} style={{ color: '#22c55e' }} />
-            </div>
-            <div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--text-dark)' }}>No items found</div>
-              <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 6 }}>
-                {search ? `No results for "${search}". Try a different search.` : 'No nomenclature items in this category.'}
-              </div>
-            </div>
-            {search && (
-              <button
-                onClick={() => setSearch('')}
-                style={{ padding: '10px 20px', borderRadius: 10, background: '#22c55e', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}
-              >
-                Clear Search
-              </button>
-            )}
-          </motion.div>
-        ) : viewMode === 'grid' ? (
-          <motion.div layout style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 16 }}>
-            <AnimatePresence mode="popLayout">
-              {filteredItems.map((item) => (
-                <ItemCard key={item._id} item={item} onClick={setSelectedItem} />
-              ))}
-            </AnimatePresence>
-          </motion.div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <AnimatePresence mode="popLayout">
-              {filteredItems.map((item) => (
-                <motion.div
-                  key={item._id}
-                  layout
-                  initial={{ opacity: 0, x: -16 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 16 }}
-                  transition={{ duration: 0.22 }}
-                  onClick={() => setSelectedItem(item)}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 16, padding: '14px 16px',
-                    background: 'var(--bg-card)', borderRadius: 12, border: '1.5px solid var(--border-color)',
-                    cursor: 'pointer',
+              <div className="catalog-results">
+                <CatalogTabs
+                  activeTab={activeTab}
+                  onTabChange={setActiveTab}
+                  tabs={tabs}
+                  searchOpen={searchOpen}
+                  search={search}
+                  onSearchToggle={() => {
+                    if (searchOpen) setSearch('');
+                    setSearchOpen((open) => !open);
                   }}
-                  whileHover={{ boxShadow: '0 4px 20px rgba(34,197,94,0.12)', borderColor: '#22c55e60' }}
-                >
-                  <div style={{
-                    width: 64, height: 64, borderRadius: 10, overflow: 'hidden', flexShrink: 0,
-                    background: 'linear-gradient(135deg, #f0fdf4, #dcfce7)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  }}>
-                    {(item.images && item.images[0]) ? (
-                      <img src={item.images[0].url} alt={item.nomenclature} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    ) : (
-                      <ItemPlaceholder nomenclature={item.nomenclature} size={64} />
-                    )}
-                  </div>
+                  onSearchChange={setSearch}
+                  onSearchClear={() => setSearch('')}
+                  sort={sort}
+                  onSortChange={setSort}
+                  view={view}
+                  onViewChange={setView}
+                  reduceMotion={reduceMotion}
+                />
 
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-dark)', marginBottom: 3 }}>{item.nomenclature}</div>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace', marginBottom: 5 }}>{item.ledgerFolio}</div>
-                    {item.description && (
-                      <div style={{ fontSize: 12, color: 'var(--text-body)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {item.description}
+                {stock.isError && !stockUnavailable && (
+                  <div className="catalog-stock-error" role="status">
+                    {balances ? 'Stock could not be refreshed.' : 'Stock is unavailable.'}
+                    <button type="button" onClick={() => stock.refetch()}>Retry</button>
+                  </div>
+                )}
+                <AnimatePresence mode="wait" initial={false}>
+                  {loading || (stock.isPending && activeTab !== 'all') ? (
+                    <motion.div
+                      key="catalog-loading"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={reduceMotion ? reducedTransition : { duration: 0.2 }}
+                    >
+                      <div className={`catalog-grid${view === 'list' ? ' is-list' : ''}`} aria-label="Loading items">
+                        {Array.from({ length: 10 }, (_, index) => (
+                          <div className="catalog-skeleton-card" key={index} aria-hidden="true">
+                            <div className="catalog-skeleton-image" />
+                            <div className="catalog-skeleton-line" />
+                            <div className="catalog-skeleton-line short" />
+                            <div className="catalog-skeleton-line footer" />
+                          </div>
+                        ))}
                       </div>
-                    )}
-                  </div>
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="catalog-content"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={reduceMotion ? reducedTransition : { duration: 0.2 }}
+                    >
+                      {(isError && !catalogData) || stockUnavailable ? (
+                        <InventoryEmptyState
+                          error={stockUnavailable
+                            ? 'Stock balances are unavailable. Try loading them again.'
+                            : error?.response?.data?.message || 'The item list could not be loaded. Please try again.'}
+                          onRetry={() => stockUnavailable ? stock.refetch() : refetch()}
+                        />
+                      ) : (
+                        <>
+                          <AnimatePresence mode="wait">
+                            <motion.div
+                              key={JSON.stringify([unitFilter, minimum, photos, describedOnly, activeTab])}
+                              exit={{ opacity: 0, y: reduceMotion ? 0 : -6 }}
+                              transition={{ duration: reduceMotion ? 0.1 : 0.22, ease: 'easeInOut' }}
+                            >
+                              {visibleItems.length === 0 ? (
+                                <InventoryEmptyState
+                                  search={debouncedSearch}
+                                  filtered={hasFilters || activeTab !== 'all'}
+                                  onClear={() => {
+                                    setSearch('');
+                                    setDebouncedSearch('');
+                                    clearFilters();
+                                  }}
+                                  onAdd={isMaster ? handleOpenAdd : null}
+                                  onRetry={() => refetch()}
+                                />
+                              ) : (
+                                <motion.div
+                                  className={`catalog-grid${view === 'list' ? ' is-list' : ''}`}
+                                  initial={{ opacity: 0 }}
+                                  animate={{ opacity: 1 }}
+                                  transition={{ duration: 0.14 }}
+                                >
+                                  <AnimatePresence mode="popLayout">
+                                    {catalogPage.rows.map((item, index) => (
+                                      <ItemCard
+                                        key={item._id}
+                                        item={item}
+                                        index={index}
+                                        arriving={arrivingId === item._id}
+                                        selected={selectedItem?._id === item._id}
+                                        onSelect={selectItem}
+                                        onManage={openItemMaster}
+                                        onEdit={isMaster ? handleOpenEdit : null}
+                                        reduceMotion={reduceMotion}
+                                        listView={view === 'list'}
+                                      />
+                                    ))}
+                                  </AnimatePresence>
+                                </motion.div>
+                              )}
+                              {catalogPage.controls}
+                            </motion.div>
+                          </AnimatePresence>
+                        </>
+                      )}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            </section>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6, flexShrink: 0 }}>
-                    <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 10px', borderRadius: 20, background: '#dcfce7', color: '#15803d', border: '1px solid #bbf7d0' }}>
-                      {item.unitOfIssue}
-                    </span>
-                    {item.minStockLevel > 0 && (
-                      <span style={{ fontSize: 10, color: '#92400e', fontWeight: 600 }}>⚠ Min: {item.minStockLevel}</span>
-                    )}
-                  </div>
-                  <ChevronRight size={18} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-                </motion.div>
-              ))}
-            </AnimatePresence>
+            <DetailsLayer desktop={desktop}>
+              <AnimatePresence>
+                {selectedItem && (
+                  <motion.button
+                    type="button"
+                    key="catalog-drawer-backdrop"
+                    className="catalog-drawer-backdrop"
+                    aria-label="Close item details"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={reduceMotion ? reducedTransition : { duration: 0.18 }}
+                    onClick={() => setSelectedItem(null)}
+                  />
+                )}
+              </AnimatePresence>
+              <AnimatePresence>
+                {selectedItem && (
+                  <motion.aside
+                    className="catalog-details-panel"
+                    aria-label="Item details"
+                    initial={{ opacity: 0, x: reduceMotion ? 0 : '75%' }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: reduceMotion ? 0 : '75%', transition: { duration: 0.23 } }}
+                    transition={reduceMotion ? reducedTransition : glide}
+                  >
+                    <ItemDetailsPanel
+                      key={selectedItem._id + selectedItem.updatedAt}
+                      item={selectedItem}
+                      editing={modalOpen}
+                      onClose={() => setSelectedItem(null)}
+                      onManage={openItemMaster}
+                      onEdit={isMaster ? handleOpenEdit : null}
+                      reduceMotion={reduceMotion}
+                    />
+                  </motion.aside>
+                )}
+              </AnimatePresence>
+            </DetailsLayer>
           </div>
-        )}
+        </div>
       </div>
-
-      {/* ── Detail Drawer ── */}
+      {isMaster && editor}
       <AnimatePresence>
-        {selectedItem && (
-          <ItemDetailDrawer item={selectedItem} onClose={() => setSelectedItem(null)} />
+        {notice && !modalOpen && (
+          <motion.div className="catalog-notice" role="status"
+            initial={{ opacity: 0, y: reduceMotion ? 0 : -10 }} animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }} transition={{ ...glide, delay: arrivingId && !reduceMotion ? 0.65 : 0 }}>
+            <Check size={16} /> {notice}
+          </motion.div>
         )}
       </AnimatePresence>
-    </motion.div>
+    </LayoutGroup>
   );
 };
 

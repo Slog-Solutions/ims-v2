@@ -30,16 +30,16 @@ export const loadCurrentUser = createAsyncThunk('auth/loadUser', async (_, { rej
     const response = await api.get('/auth/me');
     return response.data.data.user;
   } catch (error) {
-    localStorage.removeItem('accessToken');
-    localStorage.removeItem('refreshToken');
-    return rejectWithValue(error.response?.data?.message || 'Failed to load user');
+    return rejectWithValue(error.response?.data?.message || error.message || 'Failed to load user');
   }
+}, {
+  condition: (...args) => !args[1].getState().auth.sessionRequestPending,
 });
 
-export const logoutUser = createAsyncThunk('auth/logout', async (_, { rejectWithValue }) => {
+export const logoutUser = createAsyncThunk('auth/logout', async () => {
   try {
     await api.post('/auth/logout');
-  } catch (error) {
+  } catch {
     // Fail silently, clear client either way
   } finally {
     localStorage.removeItem('accessToken');
@@ -47,10 +47,14 @@ export const logoutUser = createAsyncThunk('auth/logout', async (_, { rejectWith
   }
 });
 
+const hasStoredSession = typeof localStorage !== 'undefined'
+  && Boolean(localStorage.getItem('accessToken'));
+
 const initialState = {
   user: null,
   isAuthenticated: false,
-  loading: false,
+  loading: hasStoredSession,
+  sessionRequestPending: false,
   error: null,
   validationErrors: [],
 };
@@ -69,6 +73,8 @@ const authSlice = createSlice({
     clearAuth(state) {
       state.user = null;
       state.isAuthenticated = false;
+      state.loading = false;
+      state.sessionRequestPending = false;
       state.error = null;
       localStorage.removeItem('accessToken');
       localStorage.removeItem('refreshToken');
@@ -116,16 +122,21 @@ const authSlice = createSlice({
       // Load User
       .addCase(loadCurrentUser.pending, (state) => {
         state.loading = true;
+        state.sessionRequestPending = true;
+        state.error = null;
       })
       .addCase(loadCurrentUser.fulfilled, (state, action) => {
         state.loading = false;
+        state.sessionRequestPending = false;
         state.user = action.payload;
         state.isAuthenticated = true;
       })
-      .addCase(loadCurrentUser.rejected, (state) => {
+      .addCase(loadCurrentUser.rejected, (state, action) => {
         state.loading = false;
+        state.sessionRequestPending = false;
         state.user = null;
         state.isAuthenticated = false;
+        state.error = action.payload || 'Failed to load user';
       })
       // Logout
       .addCase(logoutUser.fulfilled, (state) => {

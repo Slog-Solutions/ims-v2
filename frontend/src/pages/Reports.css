@@ -1,0 +1,52 @@
+.ledger-panel { padding: clamp(12px, 2vw, 24px); }
+.ledger-tools, .ledger-selects, .ledger-selects label, .ledger-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ledger-tools { gap: 14px; margin-bottom: 18px; }
+.ledger-search { position: relative; flex: 1 1 255px; max-width: 420px; }
+.ledger-search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-muted); }
+.ledger-tools .form-control { padding-left: 36px; }
+.ledger-tools :is(.form-control, .form-select) { min-height: 38px; border-radius: 9px; }
+.ledger-selects { margin-left: auto; gap: 14px; font-size: 13px; color: var(--text-muted); }
+.ledger-selects .form-select { width: auto; max-width: min(190px, 100%); }
+.ledger-filters button {
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-dark);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 13px;
+  border-radius: 22px;
+}
+.ledger-filters button:hover { border-color: #29947f; }
+.ledger-filters button[aria-pressed="true"] { background: #126453; color: white; border-color: transparent; }
+.ledger-register .table-responsive-farm { border: 1px solid var(--border-color); border-radius: 12px; }
+.ledger-register .table :is(th, td) { padding: 14px 16px; border-color: var(--border-color); font-variant-numeric: tabular-nums; }
+.ledger-register .table thead th { background: #eff5f2; color: #344941; white-space: normal; vertical-align: middle; }
+.ledger-register tr:last-child td { border-bottom: none; }
+.ledger-register .table .ledger-name { white-space: normal; min-width: 175px; overflow-wrap: anywhere; }
+.ledger-name small { display: block; color: var(--text-muted); margin-top: 3px; max-width: 34ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ledger-folio { font: 600 12px ui-monospace, monospace; padding: 5px 8px; border-radius: 5px; background: #263532; color: #fff; }
+.ledger-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 18px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.ledger-ok { color: #08644f; }
+.ledger-low { color: #b4232b; }
+.dark-theme .ledger-low { color: #ff9898; }
+.dark-theme .ledger-ok { color: #86e6c3; }
+@media (max-width: 700px) {
+  .ledger-selects { margin-left: 0; }
+  .ledger-filters { gap: 4px; }
+  .ledger-filters button { font-size: 12px; padding: 7px 9px; }
+  .ledger-register .table :is(th, td) { padding: 10px; }
+}
